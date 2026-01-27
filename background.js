@@ -549,18 +549,20 @@ async function updateJinNangCache(jinNangId, positions, trades) {
 // ============================================
 
 async function sendTradeNotification(trade, jinNang) {
-  const isBuy = trade.tradeType === '买入';
-  const title = trade.authorName + ' ' + trade.tradeType + ' ' + trade.stockName;
-  const message = '¥' + trade.price + (!isBuy && trade.pl ? ' 盈亏: ' + trade.pl : '');
+  // 标题: 作者名 - 锦囊名
+  const title = (trade.authorName || '未知') + ' - ' + (jinNang.name || '锦囊');
+  // 内容: 交易类型 股票名 ¥价格
+  const message = trade.tradeType + ' ' + trade.stockName + ' ¥' + trade.price;
+  
   try {
     await chrome.notifications.create('ykt-' + trade.id + '-' + Date.now(), {
       type: 'basic',
       iconUrl: 'images/icon-256.png',
       title,
       message,
-      contextMessage: (jinNang.name || '锦囊') + ' · ' + formatTime(new Date(trade.tradeTime)),
       priority: 2
     });
+    console.log('[通知] 已发送:', title, message);
   } catch (error) {
     console.error('发送通知失败:', error);
   }
