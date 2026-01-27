@@ -1,52 +1,64 @@
 {
   "manifest_version": 3,
-  "name": "有看投锦囊",
-  "description": "有看投锦囊检测",
-  "version": "1.0",
-  "devtools_page": "devtools.html",
+  "name": "有看投锦囊监控",
+  "description": "实时监控有看投锦囊调仓动态，自动推送交易通知",
+  "version": "2.0.0",
+  
+  "permissions": [
+    "sidePanel",
+    "alarms",
+    "tabs",
+    "tabGroups",
+    "notifications",
+    "storage",
+    "contextMenus",
+    "scripting"
+  ],
+  
+  "host_permissions": [
+    "https://yktapi.emoney.cn/*",
+    "https://youkantou.emoney.cn/*",
+    "https://xueqiu.com/*"
+  ],
+  
   "background": {
     "service_worker": "background.js"
   },
+  
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  
   "content_scripts": [
     {
-      "js": [
-        "content.js"
-      ],
-      "run_at": "document_start",
-      "matches": [
-        "https://youkantou.emoney.cn/jinNang/*"
-      ]
+      "matches": ["https://youkantou.emoney.cn/*"],
+      "js": ["content.js"],
+      "run_at": "document_start"
     }
   ],
-  "permissions": [
-    "scripting",
-    "activeTab",
-    "alarms",
-    "tabs",
-    "notifications",
-    "storage",
-    "contextMenus"
+  
+  "web_accessible_resources": [
+    {
+      "resources": ["injected.js"],
+      "matches": ["https://youkantou.emoney.cn/*"]
+    }
   ],
-  "host_permissions": [
-    "https://youkantou.emoney.cn/jinNang/*",
-    "https://xueqiu.com/*"
-  ],
+  
   "action": {
+    "default_title": "有看投锦囊监控",
     "default_icon": {
       "16": "images/icon-256.png",
-      "32": "images/icon-256.png",
       "48": "images/icon-256.png",
-      "128": "images/icon-256.png",
-      "256": "images/icon-256.png"
-
+      "128": "images/icon-256.png"
     }
   },
+  
   "icons": {
     "16": "images/icon-256.png",
-    "32": "images/icon-256.png",
     "48": "images/icon-256.png",
     "128": "images/icon-256.png"
   },
+  
   "commands": {
     "_execute_action": {
       "suggested_key": {

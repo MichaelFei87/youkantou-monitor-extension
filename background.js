@@ -1,460 +1,785 @@
-chrome.runtime.onInstalled.addListener(() => {
-	chrome.action.setBadgeText({
-		text: "ON",
-	});
+// ============================================
+// 有看投锦囊监控 - Service Worker
+// ============================================
 
-	chrome.action.setBadgeBackgroundColor(
-		{ color: 'green' }
-	);
-});
+const CONFIG = {
+  STOCK_SEARCH_API: 'https://xueqiu.com/query/v1/search/stock.json',
+  XUEQIU_STOCK_URL: 'https://xueqiu.com/S/',
+  YOUKANTOU_URL: 'https://youkantou.emoney.cn/',
+  DEFAULT_JINNANG: [
+    { id: '2011624355', name: '蔡玲玲 1' },
+    { id: '2011840981', name: '蔡玲玲 2' },
+    { id: '2011624328', name: '江琪 1' },
+    { id: '2011624331', name: '江琪 2' },
+  ],
+  MIN_ALARM_INTERVAL: 0.5,
+  DEFAULT_POLL_INTERVAL: 1,
+  TAB_GROUP_NAME: '有看投锦囊刷新ing',
+  TAB_GROUP_COLOR: 'purple',
+  PAGE_LOAD_TIMEOUT: 15000,
+  DATA_WAIT_TIMEOUT: 8000,
+};
 
+const ALARM_NAME = 'youkantou-poll';
+const stockInfoCache = {};
 
-var cache = {};
-chrome.action.onClicked.addListener(async (tab) => {
-	if (tab.url.startsWith('https://youkantou.emoney.cn/jinNang')) {
+// ============================================
+// 防抖通知 - 聚合多次数据更新只发一次通知
+// ============================================
 
-		var jinNangId = tab.url.substring(tab.url.lastIndexOf('/') + 1);
-
-		//showCurrentRepo(jinNangId);
-		//showRecentTrades(jinNangId, true);
-
-	}
-
-	chrome.notifications.getAll((notifications) => {
-		if (notifications) {
-			for (let notificationId in notifications) {
-				chrome.notifications.clear(notificationId);
-			}
-		}
-	});
-
-
-	var notificationEnabled = await chrome.action.getBadgeText(
-		{}
-	);
-	notificationEnabled = notificationEnabled === "ON" ? "OFF" : "ON";
-	chrome.action.setBadgeText({
-		text: notificationEnabled,
-	});
-	let notificationActionBGColor = notificationEnabled === "ON" ? "green" : "orange";
-	chrome.action.setBadgeBackgroundColor(
-		{ color: notificationActionBGColor }
-	);
-});
-
-chrome.contextMenus.create({
-	title: "开始监测",
-	contexts: ["action"],
-	id: 'startJinNang'
-});
-
-chrome.contextMenus.create({
-	title: "今日交易",
-	contexts: ["action"],
-	id: 'todayTrade'
-});
-
-chrome.contextMenus.create({
-	title: "最近交易",
-	contexts: ["action"],
-	id: 'recentTrade'
-});
-
-chrome.contextMenus.create({
-	title: "持仓情况",
-	contexts: ["action"],
-	id: 'currentRepo'
-});
-
-chrome.contextMenus.create({
-	title: "持仓情况 (打开雪球)",
-	contexts: ["action"],
-	id: 'currentRepoXueqiu'
-});
-
-
-chrome.contextMenus.onClicked.addListener(function (info, tab) {
-
-	if (info.menuItemId == 'startJinNang') {
-		startExtensionMonitoring();
-	} else if (tab.url.startsWith('https://youkantou.emoney.cn/jinNang')) {
-		var jinNangId = tab.url.substring(tab.url.lastIndexOf('/') + 1);
-		if (info.menuItemId == 'todayTrade') {
-			showRecentTrades(jinNangId, true);
-		} else if (info.menuItemId == 'recentTrade') {
-			showRecentTrades(jinNangId, false);
-		} else if (info.menuItemId == 'currentRepo') {
-			showCurrentRepo(jinNangId, false);
-		} else if (info.menuItemId == 'currentRepoXueqiu') {
-			showCurrentRepo(jinNangId, true);
-		}
-	}
-});
-
-async function startExtensionMonitoring() {
-	const myJinNang = [
-		"2011624355",  //蔡玲玲 1
-		"2011840981",  //蔡玲玲 2
-		"2011624335",  //吴俊琛
-		"2011624512",  //周铮
-		"2013816237",  //祝超
-		"2014224853"   //赵袭
-	];
-
-	for (const jnID of myJinNang) {
-		const url = "https://youkantou.emoney.cn/jinNang/" + jnID;
-		chrome.tabs.create({
-			active: false,
-			url: url
-		});
-	}
-
-	var xueqiu = "https://xueqiu.com/";
-	chrome.tabs.create({
-		active: true,
-		url: xueqiu
-	});
+let dataUpdatedTimeout = null;
+function notifyDataUpdated() {
+  if (dataUpdatedTimeout) clearTimeout(dataUpdatedTimeout);
+  dataUpdatedTimeout = setTimeout(() => {
+    chrome.runtime.sendMessage({ type: 'DATA_UPDATED' }).catch(() => {});
+    dataUpdatedTimeout = null;
+    console.log('[Notify] 发送 DATA_UPDATED 通知');
+  }, 300);  // 300ms 内多次更新只发一次
 }
 
-async function showCurrentRepo(jinNangId, openInXueqiu) {
-	const result = await chrome.storage.local.get(['RepoArray']);
-	if (!result) {
-		return;
-	}
-	var repoArray = result['RepoArray'];
-	var foundRepo = false;
-	const cacheJN = cache[jinNangId];
-	const title = cacheJN ? cacheJN : "锦囊 " + jinNangId;
-	for (const detail of repoArray) {
-		if (detail['jinNangId'] == jinNangId) {
-			foundRepo = true;
-			var items = detail['items'];
+// ============================================
+// 刷新队列管理
+// ============================================
 
-			for (const stock of items) {
-				if (stock.secuScale > 0) {
-					var stockString = String(stock.stockId);
+const refreshQueue = {
+  queue: [],
+  isProcessing: false,
+  currentJinNangId: null,
+};
 
-					stockString = stockString.length > 6 ? stockString.slice(-6) : stockString;
-					var info = await fetchStockInfo(stockString);
-
-					var message = (info == null) ? stockString : info.name + " (" + info.code + ")";
-					var notificationEnabled = await chrome.action.getBadgeText({});
-					if (notificationEnabled === "ON") {
-
-						if (!openInXueqiu) {
-							chrome.notifications.create('', {
-								type: 'progress',
-								iconUrl: 'images/icon-256.png',
-								title: message,
-								message: "持仓盈亏: " + (stock.gainLossScale.startsWith('-') ? stock.gainLossScale : ("+" + stock.gainLossScale)),
-								contextMessage: info ? info.ind_name : '行业',
-								priority: 2,
-								progress: parseInt(stock.secuScale / 100)
-							});
-						}
-
-
-						//open the stock page in Xueqiu website
-						if (info != null && openInXueqiu) {
-							const code = info.code;
-							const url = 'https://xueqiu.com/' + code.charAt(0) + '/' + code;
-							chrome.tabs.create({
-								active: true,
-								url: url
-							});
-						}
-					}
-				}
-			}
-		}
-	}
-	if (false == foundRepo) {
-		var notificationEnabled = await chrome.action.getBadgeText({});
-		if (notificationEnabled === "ON") {
-			chrome.notifications.create('', {
-				type: 'basic',
-				iconUrl: 'images/icon-256.png',
-				title: 'Warning',
-				message: 'No RepoList found for ' + title,
-				priority: 0
-			});
-		}
-	}
+function addToRefreshQueue(jinNangIds) {
+  const ids = Array.isArray(jinNangIds) ? jinNangIds : [jinNangIds];
+  for (const id of ids) {
+    if (!refreshQueue.queue.includes(id)) {
+      refreshQueue.queue.push(id);
+    }
+  }
+  console.log('[Queue] 队列更新:', refreshQueue.queue);
+  processRefreshQueue();
 }
 
-async function showRecentTrades(jinNangId, onlyToday) {
-	const result = await chrome.storage.local.get(['TradeArray']);
-	if (!result) {
-		console.log('no TradeArray found');
-		return;
-	}
-	var TradeArray = result['TradeArray'];
-	//const cacheJN = cache[jinNangId];
-	//const title = cacheJN ? cacheJN : "锦囊 " + jinNangId;
-	//console.log(JSON.stringify(TradeArray));
-
-	for (const ele of TradeArray) {
-		if (ele['jinNangId'] == jinNangId) {
-			var items = ele['detail'].list;
-			const now = new Date();
-			// JavaScript only outputs ISO format as UTC,
-			//   so a timezone adjust trick is needed.
-			const todayIso = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().substr(0, 10);
-			const startOfDay = new Date(todayIso + 'T00:00');
-			const lastCheck = onlyToday ? startOfDay.getTime() : 0;
-			items = sortTrades(items);
-			for (const trade of items) {
-				if (trade.tradeTime > lastCheck) {
-					//console.log(trade.tradeTime);
-					var stockString = String(trade.stockId);
-					stockString = stockString.length > 6 ? stockString.slice(-6) : stockString;
-					var info = await fetchStockInfo(stockString);
-					var stockTitle = (info == null) ? stockString : info.name + " (" + info.code + ": " + info.ind_name + ")";
-					var title = trade.authorName + " " + trade.tradeTypeName + " " + stockTitle;
-					var message = "¥" + trade.entrustPrice / 10000 + (trade.tradeTypeName == '卖出' ? "        盈亏: " + trade.plScale : "");
-
-					var notificationEnabled = await chrome.action.getBadgeText({});
-					if (notificationEnabled === "ON") {
-						chrome.notifications.create('', {
-							type: 'basic',
-							iconUrl: 'images/' + trade.tradeTypeName + '.png',
-							title: title,
-							message: message,
-							contextMessage: trade.title + " " + prettyDate2(trade.tradeTime),
-							eventTime: trade.tradeTime,
-							priority: 2
-						});
-
-						if (onlyToday) {
-							//open the stock page in Xueqiu website
-							if (info != null && info.code != null) {
-								const code = info.code;
-								const url = 'https://xueqiu.com/' + code.charAt(0) + '/' + code;
-								chrome.tabs.create({
-									active: true,
-									url: url
-								});
-							}
-						}
-					}
-				}
-			}
-
-		}
-	}
+async function processRefreshQueue() {
+  if (refreshQueue.isProcessing) {
+    console.log('[Queue] 队列正在处理中，跳过');
+    return;
+  }
+  
+  if (refreshQueue.queue.length === 0) {
+    console.log('[Queue] 队列为空');
+    refreshQueue.currentJinNangId = null;
+    notifyRefreshStatus(null, false);
+    return;
+  }
+  
+  refreshQueue.isProcessing = true;
+  
+  // 获取锦囊列表以便查找名称
+  const storageData = await chrome.storage.local.get(['jinNangList']);
+  const jinNangList = storageData.jinNangList || [];
+  
+  while (refreshQueue.queue.length > 0) {
+    const jinNangId = refreshQueue.queue.shift();
+    refreshQueue.currentJinNangId = jinNangId;
+    
+    // 查找锦囊名称
+    const jinNang = jinNangList.find(jn => String(jn.id) === String(jinNangId));
+    const jinNangName = jinNang?.name || `锦囊 ${jinNangId}`;
+    
+    notifyRefreshStatus(jinNangId, true);
+    
+    try {
+      await refreshSingleJinNang(jinNangId, jinNangName);
+    } catch (error) {
+      console.error('[Queue] 刷新锦囊失败:', jinNangId, error);
+    }
+    
+    // 刷新完成后通知 - 在 tab 关闭后才通知
+    notifyRefreshStatus(jinNangId, false);
+    
+    // 短暂延迟确保 UI 更新
+    await new Promise(r => setTimeout(r, 100));
+  }
+  
+  refreshQueue.isProcessing = false;
+  refreshQueue.currentJinNangId = null;
+  await updateServerHealth({ ok: true });
+  console.log('[Queue] 队列处理完成');
 }
 
-async function handleRepoList(repoData, jinNangId) {
-	if (!repoData || !jinNangId)
-		return;
-	//newly fetched repoList
-	var detail = repoData.detail;
-	detail['jinNangId'] = jinNangId;
-
-	const result = await chrome.storage.local.get(['RepoArray']);
-	var oldRepoArray = result["RepoArray"];
-	if (!oldRepoArray)
-		oldRepoArray = [];
-	var newRepoArray = [];
-	for (const repo of oldRepoArray) {
-		if (repo['jinNangId'] != jinNangId) {
-			newRepoArray.push(repo);
-		}
-	}
-	newRepoArray.push(detail);
-
-	chrome.storage.local.set({
-		"RepoArray": newRepoArray
-	});
+async function notifyRefreshStatus(jinNangId, isRefreshing) {
+  // 获取锦囊名称
+  let jinNangName = null;
+  if (jinNangId) {
+    const storageData = await chrome.storage.local.get(['jinNangList']);
+    const jinNangList = storageData.jinNangList || [];
+    const jinNang = jinNangList.find(jn => String(jn.id) === String(jinNangId));
+    jinNangName = jinNang?.name || `锦囊 ${jinNangId}`;
+  }
+  
+  const message = {
+    type: 'REFRESH_STATUS',
+    jinNangId: jinNangId ? String(jinNangId) : null,
+    jinNangName: jinNangName,
+    isRefreshing,
+    queueLength: refreshQueue.queue.length
+  };
+  console.log('[Notify] 发送刷新状态:', message);
+  
+  // 发送到所有打开的 sidepanel
+  try {
+    const views = await chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL'] });
+    for (const view of views) {
+      chrome.runtime.sendMessage(message).catch(() => {});
+    }
+  } catch (e) {
+    // fallback: 直接发送
+    chrome.runtime.sendMessage(message).catch(() => {});
+  }
 }
 
-async function handleTradePage(tradeData, jinNang) {
-	//store recent trade data with jinNang Id mapping
-	if (jinNang && tradeData) {
-		//console.log("handleTradePage " + jinNang);
-		tradeData["jinNangId"] = jinNang;
-		const result = await chrome.storage.local.get(['TradeArray']);
-		var oldTradeArray = result["TradeArray"];
-		if (!oldTradeArray)
-			oldTradeArray = [];
-		var newTradeArray = [];
-		for (const trade of oldTradeArray) {
-			if (trade['jinNangId'] != jinNang) {
-				newTradeArray.push(trade);
-			}
-		}
-		newTradeArray.push(tradeData);
-		chrome.storage.local.set({
-			"TradeArray": newTradeArray
-		});
-	}
-
-	//notify new trades since last check time
-	var items = tradeData.detail.list;
-	chrome.storage.local.get(["lastTradePageCheckTime"]).then(async (result) => {
-		var lastCheck = result.lastTradePageCheckTime;
-		//console.log('last check: ' + lastCheck);
-		if (!lastCheck) {
-			const thisCheck = Date.now();
-			chrome.storage.local.set({ "lastTradePageCheckTime": thisCheck });
-			var statusMsg = "Found " + items.length + " trades at " + thisCheck;
-			console.log(statusMsg);
-		} else {
-			if (items.length > 0) {
-				var firstTrade = items[0];
-				//console.log(firstTrade.title + ' - 最新股票买卖 After: ' + lastCheck + " by " + firstTrade.authorName);
-			}
-			items = sortTrades(items);
-			for (const trade of items) {
-				if (trade.tradeTime > lastCheck) {
-					//console.log(trade.tradeTime);
-					var stockString = String(trade.stockId);
-					stockString = stockString.length > 6 ? stockString.slice(-6) : stockString;
-					var info = await fetchStockInfo(stockString);
-					var stockTitle = (info == null) ? stockString : info.name + " (" + info.code + ": " + info.ind_name + ")";
-					var title = trade.authorName + " " + trade.tradeTypeName + " " + stockTitle;
-					var message = "¥" + trade.entrustPrice / 10000 + (trade.tradeTypeName == '卖出' ? "        盈亏: " + trade.plScale : "");
-
-					var notificationEnabled = await chrome.action.getBadgeText({});
-					if (notificationEnabled === "ON") {
-						chrome.notifications.create(tradeNotificationId(trade, info), {
-							type: 'basic',
-							iconUrl: 'images/' + trade.tradeTypeName + '.png',
-							title: title,
-							message: message,
-							contextMessage: trade.title + " " + prettyDate2(trade.tradeTime),
-							eventTime: trade.tradeTime,
-							priority: 1
-						});
-
-						//open the stock page in Xueqiu website
-						if (info != null && info.code != null) {
-							const code = info.code;
-							const url = 'https://xueqiu.com/' + code.charAt(0) + '/' + code;
-							chrome.tabs.create({
-								active: true,
-								url: url
-							});
-						}
-					}
-				}
-				//store JinNang information for repoList reference
-				cache[trade.jinNangId] = trade.authorName + "的" + trade.title;
-			}
-			var thisCheck = tradeData.result.updateTime;
-			chrome.storage.local.set({ "lastTradePageCheckTime": thisCheck });
-		}
-	});
+async function refreshSingleJinNang(jinNangId, jinNangName) {
+  console.log('[Refresh] 开始刷新锦囊:', jinNangId, jinNangName);
+  
+  const url = 'https://youkantou.emoney.cn/jinNang/' + jinNangId;
+  let tab = null;
+  
+  try {
+    tab = await chrome.tabs.create({ url, active: false });
+    console.log('[Refresh] 创建Tab:', tab.id);
+    
+    await addTabToGroup(tab.id, jinNangName);
+    await waitForTabLoad(tab.id);
+    await waitForData(jinNangId);
+    
+    console.log('[Refresh] 锦囊刷新完成:', jinNangId);
+    
+  } finally {
+    if (tab) {
+      try {
+        await chrome.tabs.remove(tab.id);
+        console.log('[Refresh] 关闭Tab:', tab.id);
+      } catch (e) {}
+    }
+  }
 }
 
-chrome.notifications.onClicked.addListener(
-	//simply dismiss the notification on click
-	function (notificationId) {
-		if (notificationId.startsWith('trade')) {
-			const arrayTradeInfo = notificationId.split('$$');
-			if (arrayTradeInfo.length == 4) {
-				const code = arrayTradeInfo[3];
-				const url = 'https://xueqiu.com/' + code.charAt(0) + '/' + code;
-				chrome.tabs.create({
-					active: true,
-					url: url
-				});
-			}
-		}
-		chrome.notifications.clear(notificationId);
-	}
-)
+function waitForTabLoad(tabId) {
+  return new Promise((resolve) => {
+    const timeout = setTimeout(() => {
+      chrome.tabs.onUpdated.removeListener(listener);
+      resolve();
+    }, CONFIG.PAGE_LOAD_TIMEOUT);
+    
+    const listener = (updatedTabId, changeInfo) => {
+      if (updatedTabId === tabId && changeInfo.status === 'complete') {
+        clearTimeout(timeout);
+        chrome.tabs.onUpdated.removeListener(listener);
+        setTimeout(resolve, 1000);
+      }
+    };
+    
+    chrome.tabs.onUpdated.addListener(listener);
+  });
+}
 
-chrome.runtime.onMessage.addListener(
-	function (message) {
-		if (message.type === "RepoList") {
-			var repoData = JSON.parse(message.data);
-			if (repoData) {
-				handleRepoList(repoData, message.jinNangId);
-			}
-		}
-		else if (message.type === "TradePage") {
-			var tradeData = JSON.parse(message.data);
-			if (tradeData) {
-				handleTradePage(tradeData, message.jinNangId);
-			}
-		}
-	}
-);
+function waitForData(jinNangId) {
+  return new Promise((resolve) => {
+    const startTime = Date.now();
+    const timeout = setTimeout(resolve, CONFIG.DATA_WAIT_TIMEOUT);
+    
+    const checkData = async () => {
+      const data = await chrome.storage.local.get(['jinNangCache']);
+      const cache = data.jinNangCache || {};
+      if (cache[jinNangId] && cache[jinNangId].fetchedAt > startTime) {
+        clearTimeout(timeout);
+        resolve();
+        return true;
+      }
+      return false;
+    };
+    
+    const interval = setInterval(async () => {
+      if (await checkData()) clearInterval(interval);
+    }, 1000);
+    
+    setTimeout(() => clearInterval(interval), CONFIG.DATA_WAIT_TIMEOUT);
+  });
+}
 
-chrome.alarms.create('reloadPage', {
-	delayInMinutes: 0,
-	periodInMinutes: 1,
+// ============================================
+// Tab Group 管理
+// ============================================
+
+let cachedTabGroupId = null;
+
+async function addTabToGroup(tabId, jinNangName) {
+  try {
+    // 先尝试使用缓存的 groupId
+    if (cachedTabGroupId) {
+      try {
+        await chrome.tabs.group({ tabIds: tabId, groupId: cachedTabGroupId });
+        // 更新组标题和颜色
+        if (jinNangName) {
+          await chrome.tabGroups.update(cachedTabGroupId, { 
+            title: jinNangName,
+            color: CONFIG.TAB_GROUP_COLOR
+          });
+        }
+        console.log('[TabGroup] 使用缓存的组ID:', cachedTabGroupId);
+        return;
+      } catch (e) {
+        // 缓存的组可能已不存在
+        cachedTabGroupId = null;
+      }
+    }
+    
+    // 查找现有的我们创建的组（按标题前缀查找）
+    const tab = await chrome.tabs.get(tabId);
+    const allGroups = await chrome.tabGroups.query({ windowId: tab.windowId });
+    // 查找颜色匹配的组（可能是之前创建的）
+    const existingGroup = allGroups.find(g => 
+      g.color === CONFIG.TAB_GROUP_COLOR || 
+      g.color === 'purple' || g.color === 'blue' || g.color === 'cyan'
+    );
+    
+    if (existingGroup) {
+      await chrome.tabs.group({ tabIds: tabId, groupId: existingGroup.id });
+      // 更新组标题和颜色
+      await chrome.tabGroups.update(existingGroup.id, { 
+        title: jinNangName || CONFIG.TAB_GROUP_NAME,
+        color: CONFIG.TAB_GROUP_COLOR
+      });
+      cachedTabGroupId = existingGroup.id;
+      console.log('[TabGroup] 加入现有组:', existingGroup.id);
+    } else {
+      // 创建新组
+      const newGroupId = await chrome.tabs.group({ tabIds: tabId });
+      await chrome.tabGroups.update(newGroupId, {
+        title: jinNangName || CONFIG.TAB_GROUP_NAME,
+        color: CONFIG.TAB_GROUP_COLOR,
+        collapsed: true
+      });
+      cachedTabGroupId = newGroupId;
+      console.log('[TabGroup] 创建新组:', newGroupId);
+    }
+  } catch (e) {
+    console.error('[TabGroup] 添加Tab到组失败:', e);
+  }
+}
+
+// ============================================
+// 初始化
+// ============================================
+
+chrome.runtime.onInstalled.addListener(async () => {
+  console.log('有看投锦囊监控已安装');
+  createContextMenus();
+  await initializeStorage();
+  await setupAlarm();
+  await loadThemeColor();
+  
+  const data = await chrome.storage.local.get(['jinNangList']);
+  const jinNangList = data.jinNangList || [];
+  if (jinNangList.length > 0) {
+    addToRefreshQueue(jinNangList.map(jn => jn.id));
+  }
 });
 
+chrome.runtime.onStartup.addListener(async () => {
+  console.log('有看投锦囊监控已启动');
+  await setupAlarm();
+  await loadThemeColor();
+});
+
+// 加载保存的主题颜色
+async function loadThemeColor() {
+  const data = await chrome.storage.local.get(['theme']);
+  const theme = data.theme || 'purple';
+  const tabGroupColorMap = {
+    'purple': 'purple',
+    'blue': 'blue',
+    'teal': 'cyan',
+    'orange': 'orange'
+  };
+  CONFIG.TAB_GROUP_COLOR = tabGroupColorMap[theme] || 'purple';
+}
+
+chrome.action.onClicked.addListener((tab) => {
+  chrome.sidePanel.open({ windowId: tab.windowId });
+});
+
+function createContextMenus() {
+  chrome.contextMenus.create({ id: 'openSidePanel', title: '打开锦囊监控', contexts: ['action'] });
+  chrome.contextMenus.create({ id: 'forceRefresh', title: '立即刷新数据', contexts: ['action'] });
+}
+
+chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  if (info.menuItemId === 'openSidePanel') {
+    chrome.sidePanel.open({ windowId: tab.windowId });
+  } else if (info.menuItemId === 'forceRefresh') {
+    await triggerFullRefresh();
+  }
+});
+
+async function initializeStorage() {
+  const data = await chrome.storage.local.get(['settings', 'jinNangList', 'jinNangCache', 'lastCheckTime']);
+  if (!data.settings) {
+    await chrome.storage.local.set({ settings: { enabled: true, pollInterval: CONFIG.DEFAULT_POLL_INTERVAL } });
+  }
+  if (!data.jinNangList || data.jinNangList.length === 0) {
+    await chrome.storage.local.set({ jinNangList: CONFIG.DEFAULT_JINNANG });
+  }
+  if (!data.jinNangCache) {
+    await chrome.storage.local.set({ jinNangCache: {} });
+  }
+  if (!data.lastCheckTime) {
+    await chrome.storage.local.set({ lastCheckTime: Date.now() });
+  }
+}
+
+async function setupAlarm() {
+  const data = await chrome.storage.local.get(['settings']);
+  const interval = data.settings?.pollInterval || CONFIG.DEFAULT_POLL_INTERVAL;
+  await chrome.alarms.clear(ALARM_NAME);
+  chrome.alarms.create(ALARM_NAME, { periodInMinutes: Math.max(interval, CONFIG.MIN_ALARM_INTERVAL) });
+  console.log('已设置轮询间隔: ' + interval + ' 分钟');
+}
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
-	//console.log('alamrs fired');
-	if (alarm.name == 'reloadPage') {
-
-		var notificationEnabled = await chrome.action.getBadgeText(
-			{}
-		);
-
-		if (notificationEnabled === 'OFF') {
-			return;
-		}
-
-		const currentDate = new Date();
-
-		(async () => {
-			const tabs = await chrome.tabs.query({
-				url: [
-					"https://youkantou.emoney.cn/jinNang/*"
-				],
-			});
-
-			for (const tab of tabs) {
-				chrome.tabs.reload(tab.id);
-			}
-		})();
-
-	}
+  if (alarm.name === ALARM_NAME) {
+    if (refreshQueue.isProcessing || refreshQueue.queue.length > 0) {
+      console.log('[Alarm] 队列未清空，跳过本次刷新周期');
+      return;
+    }
+    await triggerFullRefresh();
+  }
 });
 
-
-var cache = {};
-async function fetchStockInfo(code) {
-	var url = 'https://xueqiu.com/query/v1/search/stock.json?size=1&code=' + code;
-	//console.log('load stock with url: ' + url);
-	var response = await fetch(url);
-	var text = await response.text();
-	//console.log(text);
-	var info = JSON.parse(text);
-	if (info.size > 0 && info.stocks.length > 0) {
-		const stock = info.stocks[0];
-		//console.log(stock.code + " " + stock.name + " " + stock.ind_name);
-		return stock;
-	}
-	return null;
+async function triggerFullRefresh() {
+  const data = await chrome.storage.local.get(['settings', 'jinNangList']);
+  if (!data.settings?.enabled) {
+    console.log('监控已禁用，跳过刷新');
+    return;
+  }
+  const jinNangList = data.jinNangList || [];
+  if (jinNangList.length === 0) {
+    console.log('没有监控的锦囊');
+    return;
+  }
+  
+  addToRefreshQueue(jinNangList.map(jn => jn.id));
 }
 
-//YouKanTou Utils
+// ============================================
+// 解析 API 响应
+// ============================================
 
-function tradeNotificationId(trade, info) {
-	if (info == null)
-		return '';
-	else
-		return "trade" + trade.tradeTypeName + "$$" + trade.title + "$$" + trade.tradeTime + "$$" + info.code;
+function parseSummary(data) {
+  // API返回结构可能是 { result: {...}, detail: {...} } 或直接 { detail: {...} }
+  const detail = data?.detail;
+  if (!detail) {
+    return null;
+  }
+  
+  const d = detail;
+  const result = {
+    // 基本信息
+    name: d.jinNangName || '',
+    intro: d.jinNangIntro || '',
+    
+    // 资产信息（API返回单位是分，需要除以10000转为万元显示）
+    totalAsset: (d.totalAmount || 0) / 10000,           // 总资产（元）
+    marketValue: (d.marketValueAmount || 0) / 10000,    // 市值（元）
+    available: (d.avaliableAmount || 0) / 10000,        // 可用（元）
+    positionRatio: d.totalPosition || '0%',             // 仓位比例
+    
+    // 收益率
+    dayYield: d.dayYield || '0%',           // 今日收益
+    weekYield: d.weekYeild || '0%',         // 本周收益（API拼写是Yeild）
+    monthYield: d.monthYeild || '0%',       // 本月收益
+    yearYield: d.yearYeild || '0%',         // 今年收益
+    totalYield: d.totalYeild || '0%',       // 总收益
+    
+    // 其他指标
+    tradeCount30d: d.tradeTimesIn30Days || 0,  // 30天交易次数
+    maxDrawdown: d.maxdrawidx || '0%',         // 最大回撤
+    winRate: d.selwinidx || '0%',              // 选股胜率
+    riskLevel: d.riskLevel || 0,               // 风险等级
+    
+    // 行业分布
+    sectorPositions: d.positions || [],
+    
+    // 标签
+    tags: (d.tags || []).map(t => t.text),
+  };
+  return result;
 }
 
-function sortTrades(trades) {
-	return trades.sort(function (a, b) {
-		return a.tradeTime - b.tradeTime;
-	});
+async function parseRepoList(data) {
+  if (!data || !data.detail || !data.detail.items) return [];
+  const positions = [];
+  for (const item of data.detail.items) {
+    // 包含所有持仓，包括仓位为0的（今日清仓）
+    const stockCode = normalizeStockCode(item.stockId);
+    const stockInfo = await fetchStockInfo(stockCode);
+    positions.push({
+      stockId: item.stockId,
+      stockCode: stockInfo?.code || stockCode,
+      stockName: stockInfo?.name || '未知',
+      industry: stockInfo?.ind_name || '',
+      weight: (item.secuScale || 0) / 100,
+      gainLoss: item.gainLossScale || '0%',
+      isCleared: item.secuScale === 0,
+    });
+  }
+  return positions;
 }
 
-//utils
-function prettyDate2(time) {
-	var date = new Date(parseInt(time));
-	return date.toLocaleTimeString(navigator.language, {
-		hour: '2-digit',
-		minute: '2-digit'
-	});
+async function parseTradePage(data, jinNangId) {
+  if (!data || !data.detail || !data.detail.list) return { trades: [], allTrades: [], name: null };
+  let name = null;
+  if (data.detail.list.length > 0) {
+    const firstTrade = data.detail.list[0];
+    if (firstTrade.authorName && firstTrade.title) name = firstTrade.authorName + '的' + firstTrade.title;
+  }
+  
+  const todayStart = getTodayStartTimestamp();
+  
+  const todayTrades = [];
+  const recentTrades = [];
+  
+  for (const item of data.detail.list) {
+    const stockCode = normalizeStockCode(item.stockId);
+    const stockInfo = await fetchStockInfo(stockCode);
+    
+    // 解析交易类型: 建仓/加仓/减仓/清仓
+    // 根据 beforeScale (交易前仓位) 和 afterScale (交易后仓位) 判断
+    const tradeTypeName = item.tradeTypeName || '';
+    const beforeScale = item.beforeScale || 0;  // 交易前仓位百分比
+    const afterScale = item.afterScale || 0;    // 交易后仓位百分比
+    
+    let tradeCategory = 'other';
+    let displayType = tradeTypeName;
+    
+    if (tradeTypeName.includes('买') || tradeTypeName === '建仓' || tradeTypeName === '加仓') {
+      // 买入类型
+      if (beforeScale === 0) {
+        tradeCategory = 'open';   // 从0%买入 = 建仓
+        displayType = '建仓';
+      } else {
+        tradeCategory = 'add';    // 从非0%买入 = 加仓
+        displayType = '加仓';
+      }
+    } else if (tradeTypeName.includes('卖') || tradeTypeName === '减仓' || tradeTypeName === '清仓') {
+      // 卖出类型
+      if (afterScale <= 1) {
+        tradeCategory = 'close';  // 卖出后仓位<=1% = 清仓
+        displayType = '清仓';
+      } else {
+        tradeCategory = 'reduce'; // 其他卖出 = 减仓
+        displayType = '减仓';
+      }
+    }
+    
+    const trade = {
+      id: jinNangId + '-' + item.stockId + '-' + item.tradeTime,
+      stockId: item.stockId,
+      stockCode: stockInfo?.code || stockCode,
+      stockName: stockInfo?.name || '未知',
+      industry: stockInfo?.ind_name || '',
+      tradeType: displayType,
+      tradeCategory: tradeCategory,
+      tradeTime: item.tradeTime,
+      price: (item.entrustPrice / 10000).toFixed(2),
+      tradeScale: item.tradeScale || null,
+      beforeScale: beforeScale,
+      afterScale: afterScale,
+      pl: item.plScale || null,
+      authorName: item.authorName,
+      title: item.title,
+    };
+    
+    // 所有交易都添加到recentTrades
+    recentTrades.push(trade);
+
+    // 今日交易
+    if (item.tradeTime >= todayStart) {
+      todayTrades.push(trade);
+    }
+  }
+  
+  return { trades: todayTrades, recentTrades: recentTrades, name };
 }
 
+// ============================================
+// 股票信息查询
+// ============================================
+
+async function fetchStockInfo(stockCode) {
+  if (stockInfoCache[stockCode]) return stockInfoCache[stockCode];
+  try {
+    const url = CONFIG.STOCK_SEARCH_API + '?size=1&code=' + stockCode;
+    const response = await fetch(url);
+    if (!response.ok) return null;
+    const data = await response.json();
+    if (data && data.stocks && data.stocks.length > 0) {
+      stockInfoCache[stockCode] = data.stocks[0];
+      return data.stocks[0];
+    }
+    return null;
+  } catch (error) {
+    console.error('fetchStockInfo 失败:', error);
+    return null;
+  }
+}
+
+// ============================================
+// 缓存管理
+// ============================================
+
+async function updateJinNangCache(jinNangId, positions, trades) {
+  const data = await chrome.storage.local.get(['jinNangCache']);
+  const cache = data.jinNangCache || {};
+  cache[jinNangId] = { positions, trades, fetchedAt: Date.now() };
+  await chrome.storage.local.set({ jinNangCache: cache });
+}
+
+// ============================================
+// 通知
+// ============================================
+
+async function sendTradeNotification(trade, jinNang) {
+  const isBuy = trade.tradeType === '买入';
+  const title = trade.authorName + ' ' + trade.tradeType + ' ' + trade.stockName;
+  const message = '¥' + trade.price + (!isBuy && trade.pl ? ' 盈亏: ' + trade.pl : '');
+  try {
+    await chrome.notifications.create('ykt-' + trade.id + '-' + Date.now(), {
+      type: 'basic',
+      iconUrl: 'images/icon-256.png',
+      title,
+      message,
+      contextMessage: (jinNang.name || '锦囊') + ' · ' + formatTime(new Date(trade.tradeTime)),
+      priority: 2
+    });
+  } catch (error) {
+    console.error('发送通知失败:', error);
+  }
+}
+
+chrome.notifications.onClicked.addListener(async (notificationId) => {
+  chrome.notifications.clear(notificationId);
+});
+
+// ============================================
+// 服务器健康状态
+// ============================================
+
+async function updateServerHealth({ ok, message }) {
+  const serverHealth = { ok: Boolean(ok), message: message || '', updatedAt: Date.now() };
+  await chrome.storage.local.set({ serverHealth });
+  chrome.runtime.sendMessage({ type: 'SERVER_HEALTH_UPDATED', serverHealth }).catch(() => {});
+}
+
+// ============================================
+// 消息处理
+// ============================================
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  handleMessage(message, sender, sendResponse);
+  return true;
+});
+
+async function handleMessage(message, sender, sendResponse) {
+  try {
+    switch (message.type) {
+      case 'GET_DATA':
+        sendResponse(await getAllData());
+        break;
+      case 'UPDATE_SETTINGS':
+        await updateSettings(message.settings);
+        sendResponse({ success: true });
+        break;
+      case 'ADD_JINNANG':
+        sendResponse(await addJinNang(message.jinNangId));
+        break;
+      case 'REMOVE_JINNANG':
+        await removeJinNang(message.jinNangId);
+        sendResponse({ success: true });
+        break;
+      case 'FORCE_REFRESH':
+        await triggerFullRefresh();
+        sendResponse({ success: true });
+        break;
+      case 'REFRESH_SINGLE':
+        addToRefreshQueue(message.jinNangId);
+        sendResponse({ success: true });
+        break;
+      case 'OPEN_STOCK_PAGE':
+        await openStockPage(message.stockCode);
+        sendResponse({ success: true });
+        break;
+      case 'CONTENT_SCRIPT_READY':
+        console.log('Content Script 就绪');
+        break;
+      case 'API_DATA_INTERCEPTED':
+        await handleInterceptedData(message.dataType, message.jinNangId, message.data);
+        break;
+      case 'UPDATE_TAB_GROUP_COLOR':
+        CONFIG.TAB_GROUP_COLOR = message.color || 'purple';
+        sendResponse({ success: true });
+        break;
+      default:
+        sendResponse({ error: 'Unknown message type' });
+    }
+  } catch (error) {
+    console.error('处理消息失败:', error);
+    sendResponse({ error: error.message });
+  }
+}
+
+async function handleInterceptedData(dataType, jinNangId, data) {
+  if (!jinNangId || !data) return;
+  
+  const jnId = String(jinNangId);
+  console.log('收到拦截数据:', dataType, jnId);
+  
+  const storageData = await chrome.storage.local.get(['jinNangList', 'jinNangCache', 'lastCheckTime']);
+  const jinNangList = storageData.jinNangList || [];
+  const cache = storageData.jinNangCache || {};
+  const lastCheckTime = storageData.lastCheckTime || 0;
+  
+  const jinNang = jinNangList.find(jn => String(jn.id) === jnId);
+  if (!jinNang) {
+    console.log('锦囊不在监控列表中:', jnId);
+    return;
+  }
+  
+  if (!cache[jnId]) {
+    cache[jnId] = { positions: [], trades: [], recentTrades: [], fetchedAt: Date.now() };
+  }
+  
+  if (dataType === 'RepoList') {
+    const positions = await parseRepoList(data);
+    cache[jnId].positions = positions;
+    cache[jnId].fetchedAt = Date.now();
+    console.log('更新持仓数据:', jnId, positions.length, '只');
+  } else if (dataType === 'TradePage') {
+    const tradesData = await parseTradePage(data, jnId);
+    cache[jnId].trades = tradesData.trades;
+    cache[jnId].recentTrades = tradesData.recentTrades || [];
+    cache[jnId].fetchedAt = Date.now();
+    console.log('更新交易数据:', jnId, tradesData.trades.length, '笔今日,', tradesData.recentTrades?.length || 0, '笔近30天');
+    
+    if (tradesData.name && tradesData.name !== jinNang.name) {
+      jinNang.name = tradesData.name;
+      await chrome.storage.local.set({ jinNangList });
+    }
+    
+    const newTrades = tradesData.trades.filter(t => t.tradeTime > lastCheckTime);
+    for (const trade of newTrades) {
+      await sendTradeNotification(trade, jinNang);
+    }
+  } else if (dataType === 'Summary') {
+    const summary = parseSummary(data);
+    cache[jnId].summary = summary;
+    cache[jnId].fetchedAt = Date.now();
+    console.log('更新账户概览:', jnId, summary);
+  }
+  
+  await chrome.storage.local.set({ jinNangCache: cache, lastCheckTime: Date.now() });
+  await updateServerHealth({ ok: true });
+  
+  notifyDataUpdated();  // 使用防抖通知
+}
+
+async function getAllData() {
+  const data = await chrome.storage.local.get(['settings', 'jinNangList', 'jinNangCache', 'serverHealth']);
+  const jinNangList = data.jinNangList || [];
+  const cache = data.jinNangCache || {};
+  const positions = {};
+  const todayTrades = {};
+  const recentTrades = {};
+  const summaries = {};
+  
+  for (const jinNang of jinNangList) {
+    const jnId = String(jinNang.id);
+    const jinNangCache = cache[jnId];
+    if (jinNangCache) {
+      positions[jnId] = jinNangCache.positions || [];
+      todayTrades[jnId] = jinNangCache.trades || [];
+      recentTrades[jnId] = jinNangCache.recentTrades || [];
+      summaries[jnId] = jinNangCache.summary || null;
+    }
+  }
+  
+  return {
+    settings: data.settings || { enabled: true, pollInterval: 1 },
+    jinNangList,
+    positions,
+    todayTrades,
+    recentTrades,
+    summaries,
+    serverHealth: data.serverHealth || null,
+    refreshing: refreshQueue.currentJinNangId,
+    queueLength: refreshQueue.queue.length,
+  };
+}
+
+async function updateSettings(newSettings) {
+  const data = await chrome.storage.local.get(['settings']);
+  const settings = { ...data.settings, ...newSettings };
+  await chrome.storage.local.set({ settings });
+  if (newSettings.pollInterval !== undefined) await setupAlarm();
+}
+
+async function addJinNang(jinNangId) {
+  const data = await chrome.storage.local.get(['jinNangList']);
+  const list = data.jinNangList || [];
+  if (list.some(jn => jn.id === jinNangId)) return { success: false, error: '该锦囊已在监控列表中' };
+  list.push({ id: jinNangId, name: '锦囊 ' + jinNangId });
+  await chrome.storage.local.set({ jinNangList: list });
+  
+  // 立即通知UI更新（显示新卡片）
+  notifyDataUpdated();
+  
+  // 自动刷新新添加的锦囊
+  addToRefreshQueue(jinNangId);
+  
+  return { success: true };
+}
+
+async function removeJinNang(jinNangId) {
+  const data = await chrome.storage.local.get(['jinNangList', 'jinNangCache']);
+  const list = (data.jinNangList || []).filter(jn => jn.id !== jinNangId);
+  const cache = data.jinNangCache || {};
+  delete cache[jinNangId];
+  await chrome.storage.local.set({ jinNangList: list, jinNangCache: cache });
+  
+  // 通知UI更新
+  notifyDataUpdated();
+}
+
+async function openStockPage(stockCode) {
+  if (!stockCode) return;
+  await chrome.tabs.create({ url: CONFIG.XUEQIU_STOCK_URL + stockCode, active: true });
+}
+
+// ============================================
+// 工具函数
+// ============================================
+
+function normalizeStockCode(stockId) {
+  let code = String(stockId);
+  return code.length > 6 ? code.slice(-6) : code;
+}
+
+function getTodayStartTimestamp() {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return today.getTime();
+}
+
+function formatTime(date) {
+  if (!(date instanceof Date) || isNaN(date)) return '--:--';
+  return date.toLocaleTimeString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
