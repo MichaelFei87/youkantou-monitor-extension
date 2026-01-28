@@ -628,11 +628,38 @@ function renderPositionsSection(positions, jinNangId, totalWeight) {
 function renderPositionCard(position) {
   const weight = position.weight || 0;
   const gainLoss = position.gainLoss || '0%';
-  const isPositive = !gainLoss.startsWith('-');
   const isCleared = position.isCleared || weight === 0;
+  
+  let displayValue;
+  let isPositive;
+  
+  if (isCleared) {
+    // 已清仓：显示累计盈亏金额
+    const totalGainLoss = position.totalGainLoss || 0;
+    isPositive = totalGainLoss >= 0;
+    
+    if (Math.abs(totalGainLoss) >= 10000) {
+      displayValue = (isPositive ? '+' : '') + (totalGainLoss / 10000).toFixed(1) + '万';
+    } else {
+      displayValue = (isPositive ? '+' : '') + totalGainLoss.toFixed(0) + '元';
+    }
+  } else {
+    // 持仓中：显示浮动盈亏率
+    isPositive = !gainLoss.startsWith('-');
+    displayValue = (isPositive && !gainLoss.startsWith('+') ? '+' : '') + gainLoss;
+  }
+  
+  // 现价和成本显示（右上角）
+  let priceDisplay = '';
+  if (position.currentPrice || position.costBasis) {
+    const priceLine = position.currentPrice ? `<div>现价 ¥${position.currentPrice}</div>` : '';
+    const costLine = position.costBasis ? `<div>成本 ¥${position.costBasis}</div>` : '';
+    priceDisplay = `<div class="cost-badge">${priceLine}${costLine}</div>`;
+  }
   
   return `
     <div class="ykt-position-card ${isCleared ? 'cleared' : ''}" data-stock="${position.stockCode || ''}">
+      ${priceDisplay}
       <div class="stock-name">${position.stockName || '未知'}${isCleared ? ' <span class="cleared-tag">已清仓</span>' : ''}</div>
       <div class="stock-code">${position.stockCode || ''}</div>
       <div class="weight-bar">
@@ -640,7 +667,7 @@ function renderPositionCard(position) {
       </div>
       <div class="stats-row">
         <span class="weight-text">${weight.toFixed(1)}%</span>
-        <span class="gain-loss ${isPositive ? 'positive' : 'negative'}">${isPositive && !gainLoss.startsWith('+') ? '+' : ''}${gainLoss}</span>
+        <span class="gain-loss ${isPositive ? 'positive' : 'negative'}">${displayValue}</span>
       </div>
     </div>
   `;
@@ -848,7 +875,7 @@ async function setTheme(theme) {
     'teal': 'cyan',
     'orange': 'orange'
   };
-  const tabGroupColor = tabGroupColorMap[theme] || 'purple';
+  const tabGroupColor = tabGroupColorMap[theme] || 'orange';
   chrome.runtime.sendMessage({ type: 'UPDATE_TAB_GROUP_COLOR', color: tabGroupColor });
 }
 

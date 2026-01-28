@@ -15,7 +15,7 @@ const CONFIG = {
   MIN_ALARM_INTERVAL: 0.5,
   DEFAULT_POLL_INTERVAL: 1,
   TAB_GROUP_NAME: '有看投锦囊刷新ing',
-  TAB_GROUP_COLOR: 'purple',
+  TAB_GROUP_COLOR: 'orange',
   PAGE_LOAD_TIMEOUT: 15000,
   DATA_WAIT_TIMEOUT: 8000,
 };
@@ -294,14 +294,14 @@ chrome.runtime.onStartup.addListener(async () => {
 // 加载保存的主题颜色
 async function loadThemeColor() {
   const data = await chrome.storage.local.get(['theme']);
-  const theme = data.theme || 'purple';
+  const theme = data.theme || 'orange';
   const tabGroupColorMap = {
     'purple': 'purple',
     'blue': 'blue',
     'teal': 'cyan',
     'orange': 'orange'
   };
-  CONFIG.TAB_GROUP_COLOR = tabGroupColorMap[theme] || 'purple';
+  CONFIG.TAB_GROUP_COLOR = tabGroupColorMap[theme] || 'orange';
 }
 
 chrome.action.onClicked.addListener((tab) => {
@@ -332,8 +332,10 @@ async function initializeStorage() {
   if (!data.jinNangCache) {
     await chrome.storage.local.set({ jinNangCache: {} });
   }
-  if (!data.lastCheckTime) {
-    await chrome.storage.local.set({ lastCheckTime: Date.now() });
+  // 清理旧的全局 lastCheckTime（已迁移到每个锦囊独立存储）
+  if (data.lastCheckTime) {
+    await chrome.storage.local.remove('lastCheckTime');
+    console.log('[初始化] 已清理旧的全局 lastCheckTime');
   }
 }
 
@@ -415,21 +417,50 @@ function parseSummary(data) {
   return result;
 }
 
-async function parseRepoList(data) {
+async function parseRepoList(data, jinNangId) {
   if (!data || !data.detail || !data.detail.items) return [];
   const positions = [];
+  const jnId = String(jinNangId);
+  
   for (const item of data.detail.items) {
-    // 包含所有持仓，包括仓位为0的（今日清仓）
     const stockCode = normalizeStockCode(item.stockId);
     const stockInfo = await fetchStockInfo(stockCode);
+    const finalStockCode = stockInfo?.code || stockCode;
+    
+    const totalGainLossYuan = (item.totalGailLoss || 0) / 10000;
+    const isCleared = item.secuScale === 0;
+    const gainLossScale = item.gainLossScale || '0%';
+    
+    let costBasis = null;
+    let currentPrice = null;
+    
+    if (!isCleared && gainLossScale !== '0' && gainLossScale !== '0%') {
+      // 有持仓且有收益率：获取当前股价，计算成本价
+      currentPrice = await fetchStockPrice(finalStockCode);
+      if (currentPrice) {
+        costBasis = calculateCostBasis(currentPrice, gainLossScale);
+        if (costBasis) {
+          await updateCostBasis(jnId, finalStockCode, costBasis);
+          console.log(`[CostBasis] ${finalStockCode}: 现价${currentPrice}, 收益率${gainLossScale}, 成本价${costBasis}`);
+        }
+      }
+    } else if (isCleared) {
+      // 已清仓：从缓存获取成本价
+      costBasis = await getCostBasis(jnId, finalStockCode);
+      console.log(`[CostBasis] ${finalStockCode} 已清仓, 缓存成本价: ${costBasis}`);
+    }
+    
     positions.push({
       stockId: item.stockId,
-      stockCode: stockInfo?.code || stockCode,
+      stockCode: finalStockCode,
       stockName: stockInfo?.name || '未知',
       industry: stockInfo?.ind_name || '',
       weight: (item.secuScale || 0) / 100,
-      gainLoss: item.gainLossScale || '0%',
-      isCleared: item.secuScale === 0,
+      gainLoss: gainLossScale,
+      totalGainLoss: totalGainLossYuan,
+      currentPrice: currentPrice,
+      costBasis: costBasis,
+      isCleared: isCleared,
     });
   }
   return positions;
@@ -533,6 +564,68 @@ async function fetchStockInfo(stockCode) {
   }
 }
 
+// 获取股票当前价格（通过雪球 quote API）
+async function fetchStockPrice(stockCode) {
+  try {
+    const url = `https://stock.xueqiu.com/v5/stock/quote.json?symbol=${stockCode}&extend=detail`;
+    console.log(`[fetchStockPrice] 请求: ${url}`);
+    const response = await fetch(url, {
+      headers: { 'Accept': 'application/json' }
+    });
+    if (!response.ok) {
+      console.log(`[fetchStockPrice] 响应失败: ${response.status}`);
+      return null;
+    }
+    const data = await response.json();
+    console.log(`[fetchStockPrice] ${stockCode} 响应:`, data);
+    if (data && data.data && data.data.quote) {
+      return data.data.quote.current;
+    }
+    return null;
+  } catch (error) {
+    console.error('fetchStockPrice 失败:', stockCode, error);
+    return null;
+  }
+}
+
+// ============================================
+// 成本价管理
+// ============================================
+
+// 根据当前价格和收益率反算成本价
+function calculateCostBasis(currentPrice, gainLossPercent) {
+  if (!currentPrice || !gainLossPercent) return null;
+  const percentStr = String(gainLossPercent).replace('%', '');
+  const percent = parseFloat(percentStr);
+  if (isNaN(percent)) return null;
+  // 成本价 = 当前价格 / (1 + 收益率)
+  const costBasis = currentPrice / (1 + percent / 100);
+  return Math.round(costBasis * 100) / 100;
+}
+
+// 根据成本价和卖出价格计算收益率
+function calculateReturnRate(costBasis, sellPrice) {
+  if (!costBasis || costBasis === 0 || !sellPrice) return null;
+  const returnRate = ((sellPrice - costBasis) / costBasis) * 100;
+  return Math.round(returnRate * 100) / 100;
+}
+
+// 更新成本价缓存
+async function updateCostBasis(jinNangId, stockCode, costBasis) {
+  const data = await chrome.storage.local.get(['costBasisCache']);
+  const cache = data.costBasisCache || {};
+  if (!cache[jinNangId]) cache[jinNangId] = {};
+  cache[jinNangId][stockCode] = { costBasis, updatedAt: Date.now() };
+  await chrome.storage.local.set({ costBasisCache: cache });
+}
+
+// 获取成本价
+async function getCostBasis(jinNangId, stockCode) {
+  const data = await chrome.storage.local.get(['costBasisCache']);
+  const cache = data.costBasisCache || {};
+  return cache[jinNangId]?.[stockCode]?.costBasis || null;
+}
+
 // ============================================
 // 缓存管理
 // ============================================
@@ -553,19 +646,30 @@ async function sendTradeNotification(trade, jinNang) {
   const title = (trade.authorName || '未知') + ' - ' + (jinNang.name || '锦囊');
   // 内容: 交易类型 股票名 ¥价格
   const message = trade.tradeType + ' ' + trade.stockName + ' ¥' + trade.price;
+  const notificationId = 'ykt-' + trade.id + '-' + Date.now();
+  
+  console.log('[通知] ========== 发送通知 ==========');
+  console.log('[通知] 锦囊ID:', jinNang.id, '锦囊名:', jinNang.name);
+  console.log('[通知] 交易ID:', trade.id);
+  console.log('[通知] 交易时间:', new Date(trade.tradeTime).toLocaleString());
+  console.log('[通知] 标题:', title);
+  console.log('[通知] 内容:', message);
+  console.log('[通知] 通知ID:', notificationId);
   
   try {
-    await chrome.notifications.create('ykt-' + trade.id + '-' + Date.now(), {
+    await chrome.notifications.create(notificationId, {
       type: 'basic',
       iconUrl: 'images/icon-256.png',
       title,
       message,
-      priority: 2
+      priority: 2,
+      requireInteraction: true  // 强制弹出，需要用户手动关闭
     });
-    console.log('[通知] 已发送:', title, message);
+    console.log('[通知] ✅ 发送成功!');
   } catch (error) {
-    console.error('发送通知失败:', error);
+    console.error('[通知] ❌ 发送失败:', error);
   }
+  console.log('[通知] ================================');
 }
 
 chrome.notifications.onClicked.addListener(async (notificationId) => {
@@ -645,10 +749,9 @@ async function handleInterceptedData(dataType, jinNangId, data) {
   const jnId = String(jinNangId);
   console.log('收到拦截数据:', dataType, jnId);
   
-  const storageData = await chrome.storage.local.get(['jinNangList', 'jinNangCache', 'lastCheckTime']);
+  const storageData = await chrome.storage.local.get(['jinNangList', 'jinNangCache']);
   const jinNangList = storageData.jinNangList || [];
   const cache = storageData.jinNangCache || {};
-  const lastCheckTime = storageData.lastCheckTime || 0;
   
   const jinNang = jinNangList.find(jn => String(jn.id) === jnId);
   if (!jinNang) {
@@ -657,11 +760,12 @@ async function handleInterceptedData(dataType, jinNangId, data) {
   }
   
   if (!cache[jnId]) {
-    cache[jnId] = { positions: [], trades: [], recentTrades: [], fetchedAt: Date.now() };
+    cache[jnId] = { positions: [], trades: [], recentTrades: [], fetchedAt: Date.now(), lastCheckTime: Date.now() };
+    console.log('[通知] 新锦囊初始化 lastCheckTime:', jnId, new Date().toLocaleString());
   }
   
   if (dataType === 'RepoList') {
-    const positions = await parseRepoList(data);
+    const positions = await parseRepoList(data, jnId);
     cache[jnId].positions = positions;
     cache[jnId].fetchedAt = Date.now();
     console.log('更新持仓数据:', jnId, positions.length, '只');
@@ -677,10 +781,30 @@ async function handleInterceptedData(dataType, jinNangId, data) {
       await chrome.storage.local.set({ jinNangList });
     }
     
-    const newTrades = tradesData.trades.filter(t => t.tradeTime > lastCheckTime);
+    // 使用该锦囊独立的 lastCheckTime
+    const jnLastCheckTime = cache[jnId].lastCheckTime || 0;
+    console.log('[通知] 锦囊', jnId, '(' + jinNang.name + ') 检查新交易');
+    console.log('[通知] lastCheckTime:', jnLastCheckTime, '(' + new Date(jnLastCheckTime).toLocaleString() + ')');
+    console.log('[通知] 今日交易数:', tradesData.trades.length);
+    
+    if (tradesData.trades.length > 0) {
+      console.log('[通知] 今日交易详情:');
+      tradesData.trades.forEach((t, i) => {
+        console.log(`  [${i + 1}] ${t.tradeType} ${t.stockName} ¥${t.price} @ ${new Date(t.tradeTime).toLocaleString()} (tradeTime: ${t.tradeTime})`);
+      });
+    }
+    
+    const newTrades = tradesData.trades.filter(t => t.tradeTime > jnLastCheckTime);
+    console.log('[通知] 新交易数（tradeTime > lastCheckTime）:', newTrades.length);
+    
     for (const trade of newTrades) {
+      console.log('[通知] 准备发送通知:', trade.id, trade.tradeType, trade.stockName);
       await sendTradeNotification(trade, jinNang);
     }
+    
+    // 更新该锦囊的 lastCheckTime
+    cache[jnId].lastCheckTime = Date.now();
+    console.log('[通知] 更新锦囊', jnId, 'lastCheckTime:', new Date().toLocaleString());
   } else if (dataType === 'Summary') {
     const summary = parseSummary(data);
     cache[jnId].summary = summary;
@@ -688,7 +812,7 @@ async function handleInterceptedData(dataType, jinNangId, data) {
     console.log('更新账户概览:', jnId, summary);
   }
   
-  await chrome.storage.local.set({ jinNangCache: cache, lastCheckTime: Date.now() });
+  await chrome.storage.local.set({ jinNangCache: cache });
   await updateServerHealth({ ok: true });
   
   notifyDataUpdated();  // 使用防抖通知

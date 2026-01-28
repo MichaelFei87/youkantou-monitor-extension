@@ -18,7 +18,8 @@
   "host_permissions": [
     "https://yktapi.emoney.cn/*",
     "https://youkantou.emoney.cn/*",
-    "https://xueqiu.com/*"
+    "https://xueqiu.com/*",
+    "https://stock.xueqiu.com/*"
   ],
   
   "background": {
