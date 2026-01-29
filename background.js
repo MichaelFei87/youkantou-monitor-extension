@@ -600,11 +600,20 @@ async function fetchStockPrice(stockCode) {
   try {
     const url = `https://stock.xueqiu.com/v5/stock/quote.json?symbol=${stockCode}&extend=detail`;
     console.log(`[fetchStockPrice] 请求: ${url}`);
+    
+    // 添加超时控制
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5000); // 5秒超时
+    
     const response = await fetch(url, {
-      headers: { 'Accept': 'application/json' }
+      headers: { 'Accept': 'application/json' },
+      signal: controller.signal
     });
+    clearTimeout(timeoutId);
+    
     if (!response.ok) {
       console.log(`[fetchStockPrice] 响应失败: ${response.status}`);
+      await updateServerHealth({ ok: false, message: '无法从雪球获取实时股价 (HTTP ' + response.status + ')' });
       return null;
     }
     const data = await response.json();
@@ -615,6 +624,10 @@ async function fetchStockPrice(stockCode) {
     return null;
   } catch (error) {
     console.error('fetchStockPrice 失败:', stockCode, error);
+    const errorMsg = error.name === 'AbortError' 
+      ? '无法从雪球获取实时股价 (请求超时)' 
+      : '无法从雪球获取实时股价';
+    await updateServerHealth({ ok: false, message: errorMsg });
     return null;
   }
 }
