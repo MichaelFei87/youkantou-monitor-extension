@@ -649,18 +649,37 @@ function renderPositionCard(position) {
     displayValue = (isPositive && !gainLoss.startsWith('+') ? '+' : '') + gainLoss;
   }
   
-  // 现价和成本显示（右上角）
+  // 现价和成本显示（右上角2x2表格）- 只有持仓中的股票显示
   let priceDisplay = '';
-  if (position.currentPrice || position.costBasis) {
-    const priceLine = position.currentPrice ? `<div>现价 ¥${position.currentPrice}</div>` : '';
-    const costLine = position.costBasis ? `<div>成本 ¥${position.costBasis}</div>` : '';
-    priceDisplay = `<div class="cost-badge">${priceLine}${costLine}</div>`;
+  if (!isCleared && (position.currentPrice || position.costBasis)) {
+    // 判断盈亏状态
+    const currentPrice = parseFloat(position.currentPrice) || 0;
+    const costBasis = parseFloat(position.costBasis) || 0;
+    const isProfitable = costBasis > 0 ? currentPrice >= costBasis : true;
+    const profitClass = isProfitable ? 'profit' : 'loss';
+    
+    priceDisplay = `
+      <div class="cost-badge ${profitClass}">
+        <div class="price-grid">
+          <span class="label">现价</span>
+          <span class="value">¥${position.currentPrice || '-'}</span>
+          <span class="label">成本</span>
+          <span class="value">¥${position.costBasis || '-'}</span>
+        </div>
+      </div>
+    `;
   }
+  
+  // 已清仓标签显示在右上角
+  const clearedTag = isCleared ? '<div class="cleared-tag">已清仓</div>' : '';
   
   return `
     <div class="ykt-position-card ${isCleared ? 'cleared' : ''}" data-stock="${position.stockCode || ''}">
-      ${priceDisplay}
-      <div class="stock-name">${position.stockName || '未知'}${isCleared ? ' <span class="cleared-tag">已清仓</span>' : ''}</div>
+      <div class="card-top-right">
+        ${clearedTag}
+        ${priceDisplay}
+      </div>
+      <div class="stock-name">${position.stockName || '未知'}</div>
       <div class="stock-code">${position.stockCode || ''}</div>
       <div class="weight-bar">
         <div class="weight-fill" style="width: ${Math.min(weight, 100)}%"></div>

@@ -357,6 +357,31 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   }
 });
 
+// ============================================
+// 交易时间检查 (北京时间 9:15 - 15:05)
+// ============================================
+
+function isWithinTradingHours() {
+  // 获取当前北京时间 (UTC+8)
+  const now = new Date();
+  const utcTime = now.getTime() + now.getTimezoneOffset() * 60000;
+  const beijingTime = new Date(utcTime + 8 * 3600000);
+  
+  const hours = beijingTime.getHours();
+  const minutes = beijingTime.getMinutes();
+  const currentMinutes = hours * 60 + minutes;
+  
+  // 交易时间: 9:15 (555分钟) 到 15:05 (905分钟)
+  const tradingStart = 9 * 60 + 15;  // 9:15 = 555
+  const tradingEnd = 15 * 60 + 5;    // 15:05 = 905
+  
+  const isWithin = currentMinutes >= tradingStart && currentMinutes <= tradingEnd;
+  
+  console.log(`[时间检查] 北京时间 ${hours}:${minutes.toString().padStart(2, '0')}, 交易时段: ${isWithin ? '是' : '否'}`);
+  
+  return isWithin;
+}
+
 async function triggerFullRefresh() {
   const data = await chrome.storage.local.get(['settings', 'jinNangList']);
   if (!data.settings?.enabled) {
@@ -366,6 +391,12 @@ async function triggerFullRefresh() {
   const jinNangList = data.jinNangList || [];
   if (jinNangList.length === 0) {
     console.log('没有监控的锦囊');
+    return;
+  }
+  
+  // 检查是否在交易时间内
+  if (!isWithinTradingHours()) {
+    console.log('[刷新] 当前不在交易时段(北京时间9:15-15:05)，跳过自动刷新');
     return;
   }
   
@@ -495,8 +526,8 @@ async function parseTradePage(data, jinNangId) {
     if (tradeTypeName.includes('买') || tradeTypeName === '建仓' || tradeTypeName === '加仓') {
       // 买入类型
       if (beforeScale === 0) {
-        tradeCategory = 'open';   // 从0%买入 = 建仓
-        displayType = '建仓';
+        tradeCategory = 'open';   // 从0%买入 = 买入
+        displayType = '买入';
       } else {
         tradeCategory = 'add';    // 从非0%买入 = 加仓
         displayType = '加仓';
@@ -642,6 +673,12 @@ async function updateJinNangCache(jinNangId, positions, trades) {
 // ============================================
 
 async function sendTradeNotification(trade, jinNang) {
+  // 检查是否在交易时间内
+  if (!isWithinTradingHours()) {
+    console.log('[通知] 当前不在交易时段(北京时间9:15-15:05)，跳过通知发送');
+    return;
+  }
+  
   // 标题: 作者名 - 锦囊名
   const title = (trade.authorName || '未知') + ' - ' + (jinNang.name || '锦囊');
   // 内容: 交易类型 股票名 ¥价格

@@ -626,18 +626,49 @@
   margin-bottom: 8px;
 }
 
-.ykt-position-card .cost-badge {
+/* 右上角容器 */
+.ykt-position-card .card-top-right {
   position: absolute;
   top: 6px;
   right: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.ykt-position-card .cost-badge {
   font-size: 9px;
-  color: #8b5cf6;
-  background: rgba(139, 92, 246, 0.12);
-  padding: 4px 8px;
+  padding: 4px 6px;
   border-radius: 4px;
   font-weight: 500;
-  text-align: right;
-  line-height: 1.4;
+}
+
+.ykt-position-card .cost-badge .price-grid {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 1px 4px;
+  align-items: center;
+}
+
+.ykt-position-card .cost-badge .label {
+  opacity: 0.8;
+}
+
+.ykt-position-card .cost-badge .value {
+  font-weight: 600;
+}
+
+/* 盈利状态 - 红色 */
+.ykt-position-card .cost-badge.profit {
+  background: rgba(220, 38, 38, 0.12);
+  color: #dc2626;
+}
+
+/* 亏损状态 - 绿色 */
+.ykt-position-card .cost-badge.loss {
+  background: rgba(22, 163, 74, 0.12);
+  color: #16a34a;
 }
 
 .ykt-position-card .weight-bar {
@@ -699,14 +730,14 @@
 
 .cleared-tag {
   display: inline-block;
-  font-size: 10px;
+  font-size: 9px;
   color: #64748b;
-  background: #f1f5f9;
+  background: #e2e8f0;
   border: 1px solid #cbd5e1;
   border-radius: 4px;
-  padding: 1px 5px;
-  margin-left: 4px;
+  padding: 2px 6px;
   font-weight: 500;
+  white-space: nowrap;
 }
 
 /* ============================================
