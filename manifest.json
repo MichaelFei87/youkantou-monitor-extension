@@ -18,7 +18,10 @@
   "host_permissions": [
     "https://yktapi.emoney.cn/*",
     "https://youkantou.emoney.cn/*",
+    "https://qt.gtimg.cn/*",
+    "https://searchapi.eastmoney.com/*",
     "https://xueqiu.com/*",
+    "https://www.xueqiu.com/*",
     "https://stock.xueqiu.com/*"
   ],
   

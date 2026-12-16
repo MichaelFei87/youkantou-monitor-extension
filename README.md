@@ -107,7 +107,7 @@ background.js 创建隐藏Tab → 加载锦囊页面 → injected.js 拦截XHR/F
 - `tabGroups` - 管理Tab组
 - `notifications` - 新交易通知
 - `sidePanel` - 侧边栏显示
-- `host_permissions` - 访问有看投和雪球网站
+- `host_permissions` - 访问有看投、行情查询接口和雪球网站
 
 ## 默认监控锦囊
 

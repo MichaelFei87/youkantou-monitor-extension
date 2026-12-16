@@ -3,7 +3,8 @@
 // ============================================
 
 const CONFIG = {
-  STOCK_SEARCH_API: 'https://xueqiu.com/query/v1/search/stock.json',
+  TENCENT_QUOTE_API: 'https://qt.gtimg.cn/q=',
+  EASTMONEY_SUGGEST_API: 'https://searchapi.eastmoney.com/api/suggest/get',
   XUEQIU_STOCK_URL: 'https://xueqiu.com/S/',
   YOUKANTOU_URL: 'https://youkantou.emoney.cn/',
   DEFAULT_JINNANG: [
@@ -18,10 +19,13 @@ const CONFIG = {
   TAB_GROUP_COLOR: 'orange',
   PAGE_LOAD_TIMEOUT: 15000,
   DATA_WAIT_TIMEOUT: 8000,
+  QUOTE_TIMEOUT: 5000,
 };
 
 const ALARM_NAME = 'youkantou-poll';
 const stockInfoCache = {};
+let stockMetaLoaded = false;
+let lastQuoteWarning = null;
 
 // ============================================
 // 防抖通知 - 聚合多次数据更新只发一次通知
@@ -102,7 +106,9 @@ async function processRefreshQueue() {
   
   refreshQueue.isProcessing = false;
   refreshQueue.currentJinNangId = null;
-  await updateServerHealth({ ok: true });
+  if (!lastQuoteWarning) {
+    await updateServerHealth({ ok: true });
+  }
   console.log('[Queue] 队列处理完成');
 }
 
@@ -317,7 +323,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId === 'openSidePanel') {
     chrome.sidePanel.open({ windowId: tab.windowId });
   } else if (info.menuItemId === 'forceRefresh') {
-    await triggerFullRefresh();
+    await triggerFullRefresh({ force: true });
   }
 });
 
@@ -382,9 +388,9 @@ function isWithinTradingHours() {
   return isWithin;
 }
 
-async function triggerFullRefresh() {
+async function triggerFullRefresh({ force = false } = {}) {
   const data = await chrome.storage.local.get(['settings', 'jinNangList']);
-  if (!data.settings?.enabled) {
+  if (!force && !data.settings?.enabled) {
     console.log('监控已禁用，跳过刷新');
     return;
   }
@@ -394,8 +400,8 @@ async function triggerFullRefresh() {
     return;
   }
   
-  // 检查是否在交易时间内
-  if (!isWithinTradingHours()) {
+  // 非强制刷新时检查是否在交易时间内
+  if (!force && !isWithinTradingHours()) {
     console.log('[刷新] 当前不在交易时段(北京时间9:15-15:05)，跳过自动刷新');
     return;
   }
@@ -448,44 +454,101 @@ function parseSummary(data) {
   return result;
 }
 
+function isUnmaskedValue(val) {
+  return typeof val === 'string' && val.trim() !== '' && !val.includes('*');
+}
+
 async function parseRepoList(data, jinNangId) {
   if (!data || !data.detail || !data.detail.items) return [];
+  await ensureStockMetaLoaded();
+
   const positions = [];
   const jnId = String(jinNangId);
-  
-  for (const item of data.detail.items) {
-    const stockCode = normalizeStockCode(item.stockId);
-    const stockInfo = await fetchStockInfo(stockCode);
-    const finalStockCode = stockInfo?.code || stockCode;
-    
+  const items = data.detail.items;
+
+  // 先缓存有看投返回的明文行业/名称，并批量拉取实时行情
+  const symbolsToFetch = [];
+  for (const item of items) {
+    const shortCode = normalizeStockCode(item.stockId);
+    if (!shortCode) continue;
+    const fullCode = formatFullStockCode(shortCode, item.stockId, item.market);
+    symbolsToFetch.push(fullCode);
+
+    const industryName = isUnmaskedValue(item.industryName) ? item.industryName.trim() : '';
+    const unmaskedName = isUnmaskedValue(item.securitiesName) ? item.securitiesName.trim() : '';
+    if (industryName || unmaskedName) {
+      const prev = stockInfoCache[shortCode] || { code: fullCode };
+      stockInfoCache[shortCode] = {
+        ...prev,
+        code: prev.code || fullCode,
+        name: unmaskedName || prev.name || '',
+        ind_name: industryName || prev.ind_name || '',
+      };
+    }
+  }
+
+  const batchResult = await fetchTencentQuotesBatch(symbolsToFetch);
+  let hadQuoteFailure = false;
+
+  for (const item of items) {
+    const shortCode = normalizeStockCode(item.stockId);
+    const inferredFullCode = formatFullStockCode(shortCode, item.stockId, item.market);
+    let quote = batchResult.quotes[inferredFullCode] || null;
+
+    if (!quote && shortCode) {
+      quote = await resolveStockFallback(shortCode, inferredFullCode);
+    }
+
+    const cachedInfo = stockInfoCache[shortCode];
+    const finalStockCode = quote?.code || cachedInfo?.code || inferredFullCode || shortCode;
+    const unmaskedName = isUnmaskedValue(item.securitiesName) ? item.securitiesName.trim() : '';
+    const stockName = unmaskedName || quote?.name || cachedInfo?.name || '未知';
+    const industry = (isUnmaskedValue(item.industryName) ? item.industryName.trim() : '') || cachedInfo?.ind_name || '';
+
+    if (stockName === '未知') {
+      hadQuoteFailure = true;
+    }
+
     const totalGainLossYuan = (item.totalGailLoss || 0) / 10000;
     const isCleared = item.secuScale === 0;
     const gainLossScale = item.gainLossScale || '0%';
-    
+
     let costBasis = null;
     let currentPrice = null;
-    
+
     if (!isCleared && gainLossScale !== '0' && gainLossScale !== '0%') {
-      // 有持仓且有收益率：获取当前股价，计算成本价
-      currentPrice = await fetchStockPrice(finalStockCode);
-      if (currentPrice) {
+      // 优先使用有看投明文现价，否则使用刚获取的实时行情价
+      if (isUnmaskedValue(item.newPriceStr) && parseFloat(item.newPriceStr) > 0) {
+        currentPrice = parseFloat(item.newPriceStr);
+      } else if (quote?.currentPrice > 0) {
+        currentPrice = quote.currentPrice;
+      } else {
+        currentPrice = await fetchStockPrice(finalStockCode);
+      }
+
+      if (isUnmaskedValue(item.dilucostPriceStr) && parseFloat(item.dilucostPriceStr) > 0) {
+        costBasis = parseFloat(item.dilucostPriceStr);
+      } else if (currentPrice) {
         costBasis = calculateCostBasis(currentPrice, gainLossScale);
-        if (costBasis) {
-          await updateCostBasis(jnId, finalStockCode, costBasis);
-          console.log(`[CostBasis] ${finalStockCode}: 现价${currentPrice}, 收益率${gainLossScale}, 成本价${costBasis}`);
-        }
+      }
+
+      if (costBasis) {
+        await updateCostBasis(jnId, finalStockCode, costBasis);
+        console.log(`[CostBasis] ${finalStockCode}: 现价${currentPrice}, 收益率${gainLossScale}, 成本价${costBasis}`);
+      } else if (!currentPrice) {
+        hadQuoteFailure = true;
       }
     } else if (isCleared) {
-      // 已清仓：从缓存获取成本价
-      costBasis = await getCostBasis(jnId, finalStockCode);
+      // 已清仓：从缓存获取成本价（兼容旧版无前缀key）
+      costBasis = (await getCostBasis(jnId, finalStockCode)) || (await getCostBasis(jnId, shortCode));
       console.log(`[CostBasis] ${finalStockCode} 已清仓, 缓存成本价: ${costBasis}`);
     }
-    
+
     positions.push({
       stockId: item.stockId,
       stockCode: finalStockCode,
-      stockName: stockInfo?.name || '未知',
-      industry: stockInfo?.ind_name || '',
+      stockName: stockName,
+      industry: industry,
       weight: (item.secuScale || 0) / 100,
       gainLoss: gainLossScale,
       totalGainLoss: totalGainLossYuan,
@@ -494,65 +557,98 @@ async function parseRepoList(data, jinNangId) {
       isCleared: isCleared,
     });
   }
+
+  await persistStockMetaCache();
+  lastQuoteWarning = hadQuoteFailure ? '部分股票行情获取失败，请检查网络连接' : null;
+
   return positions;
 }
 
 async function parseTradePage(data, jinNangId) {
-  if (!data || !data.detail || !data.detail.list) return { trades: [], allTrades: [], name: null };
+  if (!data || !data.detail || !data.detail.list) return { trades: [], recentTrades: [], name: null };
+  await ensureStockMetaLoaded();
+
   let name = null;
   if (data.detail.list.length > 0) {
     const firstTrade = data.detail.list[0];
     if (firstTrade.authorName && firstTrade.title) name = firstTrade.authorName + '的' + firstTrade.title;
   }
-  
+
+  // 收集尚未缓存名称的股票代码并批量查询
+  const missingSymbols = [];
+  for (const item of data.detail.list) {
+    const shortCode = normalizeStockCode(item.stockId);
+    if (!shortCode) continue;
+    const fullCode = formatFullStockCode(shortCode, item.stockId, item.market);
+    if (isUnmaskedValue(item.secuName)) {
+      const prev = stockInfoCache[shortCode] || {};
+      stockInfoCache[shortCode] = {
+        ...prev,
+        code: prev.code || fullCode,
+        name: item.secuName.trim(),
+        ind_name: prev.ind_name || '',
+      };
+    } else if (!stockInfoCache[shortCode]?.name) {
+      missingSymbols.push(fullCode);
+    }
+  }
+
+  if (missingSymbols.length > 0) {
+    await fetchTencentQuotesBatch(missingSymbols);
+  }
+
   const todayStart = getTodayStartTimestamp();
-  
   const todayTrades = [];
   const recentTrades = [];
-  
+
   for (const item of data.detail.list) {
-    const stockCode = normalizeStockCode(item.stockId);
-    const stockInfo = await fetchStockInfo(stockCode);
-    
+    const shortCode = normalizeStockCode(item.stockId);
+    const inferredFullCode = formatFullStockCode(shortCode, item.stockId, item.market);
+    let stockInfo = stockInfoCache[shortCode];
+    if (!stockInfo?.name && shortCode) {
+      stockInfo = await fetchStockInfo(shortCode, item.stockId, item.market);
+    }
+
     // 解析交易类型: 建仓/加仓/减仓/清仓
-    // 根据 beforeScale (交易前仓位) 和 afterScale (交易后仓位) 判断
     const tradeTypeName = item.tradeTypeName || '';
-    const beforeScale = item.beforeScale || 0;  // 交易前仓位百分比
-    const afterScale = item.afterScale || 0;    // 交易后仓位百分比
-    
+    const beforeScale = item.beforeScale || 0;
+    const afterScale = item.afterScale || 0;
+
     let tradeCategory = 'other';
     let displayType = tradeTypeName;
-    
+
     if (tradeTypeName.includes('买') || tradeTypeName === '建仓' || tradeTypeName === '加仓') {
-      // 买入类型
       if (beforeScale === 0) {
-        tradeCategory = 'open';   // 从0%买入 = 买入
+        tradeCategory = 'open';
         displayType = '买入';
       } else {
-        tradeCategory = 'add';    // 从非0%买入 = 加仓
+        tradeCategory = 'add';
         displayType = '加仓';
       }
     } else if (tradeTypeName.includes('卖') || tradeTypeName === '减仓' || tradeTypeName === '清仓') {
-      // 卖出类型
       if (afterScale <= 1) {
-        tradeCategory = 'close';  // 卖出后仓位<=1% = 清仓
+        tradeCategory = 'close';
         displayType = '清仓';
       } else {
-        tradeCategory = 'reduce'; // 其他卖出 = 减仓
+        tradeCategory = 'reduce';
         displayType = '减仓';
       }
     }
-    
+
+    const rawEntrust = item.entrustPrice || 0;
+    const priceDecimals = rawEntrust % 100 !== 0 ? 3 : 2;
+    const unmaskedName = isUnmaskedValue(item.secuName) ? item.secuName.trim() : '';
+
     const trade = {
       id: jinNangId + '-' + item.stockId + '-' + item.tradeTime,
       stockId: item.stockId,
-      stockCode: stockInfo?.code || stockCode,
-      stockName: stockInfo?.name || '未知',
+      stockCode: stockInfo?.code || inferredFullCode || shortCode,
+      stockName: unmaskedName || stockInfo?.name || '未知',
       industry: stockInfo?.ind_name || '',
       tradeType: displayType,
       tradeCategory: tradeCategory,
       tradeTime: item.tradeTime,
-      price: (item.entrustPrice / 10000).toFixed(2),
+      price: (rawEntrust / 10000).toFixed(priceDecimals),
       tradeScale: item.tradeScale || null,
       beforeScale: beforeScale,
       afterScale: afterScale,
@@ -560,76 +656,233 @@ async function parseTradePage(data, jinNangId) {
       authorName: item.authorName,
       title: item.title,
     };
-    
-    // 所有交易都添加到recentTrades
-    recentTrades.push(trade);
 
-    // 今日交易
+    recentTrades.push(trade);
     if (item.tradeTime >= todayStart) {
       todayTrades.push(trade);
     }
   }
-  
+
+  await persistStockMetaCache();
   return { trades: todayTrades, recentTrades: recentTrades, name };
 }
 
 // ============================================
-// 股票信息查询
+// 股票信息与实时行情查询（腾讯行情主用 + 东财兜底）
 // ============================================
 
-async function fetchStockInfo(stockCode) {
-  if (stockInfoCache[stockCode]) return stockInfoCache[stockCode];
+async function ensureStockMetaLoaded() {
+  if (stockMetaLoaded) return;
   try {
-    const url = CONFIG.STOCK_SEARCH_API + '?size=1&code=' + stockCode;
-    const response = await fetch(url);
+    const data = await chrome.storage.local.get(['stockMetaCache']);
+    const saved = data.stockMetaCache || {};
+    for (const [key, val] of Object.entries(saved)) {
+      if (val && val.name) {
+        stockInfoCache[key] = { ...val, ...stockInfoCache[key] };
+      }
+    }
+    stockMetaLoaded = true;
+  } catch (e) {
+    console.error('[StockMeta] 加载缓存失败:', e);
+  }
+}
+
+async function persistStockMetaCache() {
+  try {
+    const toSave = {};
+    for (const [key, val] of Object.entries(stockInfoCache)) {
+      if (val && val.name) {
+        toSave[key] = {
+          code: val.code,
+          name: val.name,
+          ind_name: val.ind_name || '',
+        };
+      }
+    }
+    await chrome.storage.local.set({ stockMetaCache: toSave });
+  } catch (e) {
+    console.error('[StockMeta] 保存缓存失败:', e);
+  }
+}
+
+function parseTencentQuoteText(text) {
+  const quotes = {};
+  const lineRegex = /v_(sh|sz|bj)(\d{6})="([^"]*)"/gi;
+  let match;
+  while ((match = lineRegex.exec(text)) !== null) {
+    const prefix = match[1].toUpperCase();
+    const shortCode = match[2];
+    const fields = match[3].split('~');
+    if (fields.length < 5 || !fields[1]) continue;
+
+    const secType = (fields[61] || '').trim();
+    if (secType === 'ZS') continue; // 排除指数（如 sh000001 上证指数）
+
+    const name = fields[1].trim();
+    if (!name) continue;
+
+    const rawCurrent = parseFloat(fields[3]);
+    const prevClose = parseFloat(fields[4]);
+    const currentPrice = rawCurrent > 0 ? rawCurrent : (prevClose > 0 ? prevClose : null);
+    const fullCode = prefix + shortCode;
+
+    quotes[fullCode] = {
+      code: fullCode,
+      shortCode,
+      name,
+      currentPrice,
+      secType,
+    };
+
+    const prev = stockInfoCache[shortCode] || {};
+    stockInfoCache[shortCode] = {
+      ...prev,
+      code: fullCode,
+      name,
+      ind_name: prev.ind_name || '',
+    };
+  }
+  return quotes;
+}
+
+async function fetchTencentQuotesBatch(fullCodes) {
+  const uniqueSymbols = [...new Set(
+    (fullCodes || [])
+      .filter(Boolean)
+      .map(s => String(s).trim().toLowerCase())
+      .filter(s => /^(sh|sz|bj)\d{6}$/.test(s))
+  )];
+
+  const allQuotes = {};
+  if (uniqueSymbols.length === 0) {
+    return { ok: true, quotes: allQuotes };
+  }
+
+  let ok = true;
+  const chunkSize = 40;
+
+  for (let i = 0; i < uniqueSymbols.length; i += chunkSize) {
+    const chunk = uniqueSymbols.slice(i, i + chunkSize);
+    const url = CONFIG.TENCENT_QUOTE_API + chunk.join(',');
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), CONFIG.QUOTE_TIMEOUT);
+      const response = await fetch(url, { signal: controller.signal });
+      clearTimeout(timeoutId);
+
+      if (!response.ok) {
+        ok = false;
+        continue;
+      }
+
+      const buffer = await response.arrayBuffer();
+      const text = new TextDecoder('gb18030').decode(buffer);
+      Object.assign(allQuotes, parseTencentQuoteText(text));
+    } catch (error) {
+      ok = false;
+      console.error('[TencentQuote] 请求失败:', error);
+    }
+  }
+
+  return { ok, quotes: allQuotes };
+}
+
+async function fetchStockInfoFromEastmoney(shortCode) {
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), CONFIG.QUOTE_TIMEOUT);
+    const url = `${CONFIG.EASTMONEY_SUGGEST_API}?input=${encodeURIComponent(shortCode)}&type=14&count=5`;
+    const response = await fetch(url, { signal: controller.signal });
+    clearTimeout(timeoutId);
+
     if (!response.ok) return null;
     const data = await response.json();
-    if (data && data.stocks && data.stocks.length > 0) {
-      stockInfoCache[stockCode] = data.stocks[0];
-      return data.stocks[0];
+    const list = data?.QuotationCodeTable?.Data || [];
+    const hit = list.find(item => item.Code === shortCode && item.Classify !== 'Index');
+    if (!hit || !hit.Name) return null;
+
+    let prefix = inferMarketPrefix(shortCode);
+    if (typeof hit.QuoteID === 'string') {
+      if (hit.QuoteID.startsWith('1.')) prefix = 'SH';
+      else if (hit.QuoteID.startsWith('0.')) {
+        prefix = /^(43|83|87|88|92)/.test(shortCode) ? 'BJ' : 'SZ';
+      }
     }
-    return null;
+
+    const fullCode = prefix + shortCode;
+    const prev = stockInfoCache[shortCode] || {};
+    const info = {
+      ...prev,
+      code: fullCode,
+      name: hit.Name.trim(),
+      ind_name: prev.ind_name || '',
+    };
+    stockInfoCache[shortCode] = info;
+    return info;
   } catch (error) {
-    console.error('fetchStockInfo 失败:', error);
+    console.error('[EastmoneySuggest] 请求失败:', shortCode, error);
     return null;
   }
 }
 
-// 获取股票当前价格（通过雪球 quote API）
-async function fetchStockPrice(stockCode) {
-  try {
-    const url = `https://stock.xueqiu.com/v5/stock/quote.json?symbol=${stockCode}&extend=detail`;
-    console.log(`[fetchStockPrice] 请求: ${url}`);
-    
-    // 添加超时控制
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5000); // 5秒超时
-    
-    const response = await fetch(url, {
-      headers: { 'Accept': 'application/json' },
-      signal: controller.signal
-    });
-    clearTimeout(timeoutId);
-    
-    if (!response.ok) {
-      console.log(`[fetchStockPrice] 响应失败: ${response.status}`);
-      await updateServerHealth({ ok: false, message: '无法从雪球获取实时股价 (HTTP ' + response.status + ')' });
-      return null;
-    }
-    const data = await response.json();
-    console.log(`[fetchStockPrice] ${stockCode} 响应:`, data);
-    if (data && data.data && data.data.quote) {
-      return data.data.quote.current;
-    }
-    return null;
-  } catch (error) {
-    console.error('fetchStockPrice 失败:', stockCode, error);
-    const errorMsg = error.name === 'AbortError' 
-      ? '无法从雪球获取实时股价 (请求超时)' 
-      : '无法从雪球获取实时股价';
-    await updateServerHealth({ ok: false, message: errorMsg });
-    return null;
+async function resolveStockFallback(shortCode, preferredFullCode) {
+  // 1. 尝试全市场前缀探测（处理极少数跨市场特殊代码）
+  const probeSymbols = ['SH' + shortCode, 'SZ' + shortCode, 'BJ' + shortCode];
+  const probeRes = await fetchTencentQuotesBatch(probeSymbols);
+  if (preferredFullCode && probeRes.quotes[preferredFullCode]) {
+    return probeRes.quotes[preferredFullCode];
   }
+  const anyQuote = Object.values(probeRes.quotes)[0];
+  if (anyQuote) return anyQuote;
+
+  // 2. 东财搜索接口兜底获取名称和市场
+  const emInfo = await fetchStockInfoFromEastmoney(shortCode);
+  if (emInfo) {
+    const retryRes = await fetchTencentQuotesBatch([emInfo.code]);
+    return retryRes.quotes[emInfo.code] || {
+      code: emInfo.code,
+      shortCode,
+      name: emInfo.name,
+      currentPrice: null,
+    };
+  }
+
+  return null;
+}
+
+async function fetchStockInfo(stockCode, stockId = null, market = null) {
+  await ensureStockMetaLoaded();
+  const shortCode = normalizeStockCode(stockCode || stockId);
+  if (!shortCode) return null;
+
+  if (stockInfoCache[shortCode]?.name) {
+    return stockInfoCache[shortCode];
+  }
+
+  const fullCode = formatFullStockCode(shortCode, stockId ?? stockCode, market);
+  const res = await fetchTencentQuotesBatch([fullCode]);
+  if (res.quotes[fullCode]) {
+    return stockInfoCache[shortCode];
+  }
+
+  await resolveStockFallback(shortCode, fullCode);
+  return stockInfoCache[shortCode] || null;
+}
+
+async function fetchStockPrice(stockCode) {
+  const shortCode = normalizeStockCode(stockCode);
+  if (!shortCode) return null;
+  const fullCode = /^(SH|SZ|BJ)\d{6}$/i.test(stockCode)
+    ? stockCode.toUpperCase()
+    : formatFullStockCode(shortCode, stockCode);
+
+  const res = await fetchTencentQuotesBatch([fullCode]);
+  if (res.quotes[fullCode]?.currentPrice > 0) {
+    return res.quotes[fullCode].currentPrice;
+  }
+
+  const fallback = await resolveStockFallback(shortCode, fullCode);
+  return fallback?.currentPrice || null;
 }
 
 // ============================================
@@ -642,9 +895,11 @@ function calculateCostBasis(currentPrice, gainLossPercent) {
   const percentStr = String(gainLossPercent).replace('%', '');
   const percent = parseFloat(percentStr);
   if (isNaN(percent)) return null;
-  // 成本价 = 当前价格 / (1 + 收益率)
+  // 成本价 = 当前价格 / (1 + 收益率)，ETF等3位小数标的自适配精度
   const costBasis = currentPrice / (1 + percent / 100);
-  return Math.round(costBasis * 100) / 100;
+  const decimalPart = String(currentPrice).split('.')[1] || '';
+  const factor = decimalPart.length >= 3 || currentPrice < 5 ? 1000 : 100;
+  return Math.round(costBasis * factor) / factor;
 }
 
 // 根据成本价和卖出价格计算收益率
@@ -763,7 +1018,7 @@ async function handleMessage(message, sender, sendResponse) {
         sendResponse({ success: true });
         break;
       case 'FORCE_REFRESH':
-        await triggerFullRefresh();
+        await triggerFullRefresh({ force: true });
         sendResponse({ success: true });
         break;
       case 'REFRESH_SINGLE':
@@ -863,15 +1118,131 @@ async function handleInterceptedData(dataType, jinNangId, data) {
   }
   
   await chrome.storage.local.set({ jinNangCache: cache });
-  await updateServerHealth({ ok: true });
+  if (lastQuoteWarning) {
+    await updateServerHealth({ ok: false, message: lastQuoteWarning });
+  } else {
+    await updateServerHealth({ ok: true });
+  }
   
   notifyDataUpdated();  // 使用防抖通知
+}
+
+async function healCachedDataIfNeeded(cache, jinNangList) {
+  await ensureStockMetaLoaded();
+
+  const symbolsToHeal = new Set();
+  for (const jinNang of jinNangList) {
+    const jnCache = cache[String(jinNang.id)];
+    if (!jnCache) continue;
+
+    for (const pos of (jnCache.positions || [])) {
+      const shortCode = normalizeStockCode(pos.stockId || pos.stockCode);
+      if (!shortCode) continue;
+      const needsName = !pos.stockName || pos.stockName === '未知';
+      const needsPrefix = !/^(SH|SZ|BJ)\d{6}$/i.test(pos.stockCode || '');
+      const needsPrice = !pos.isCleared && !pos.currentPrice && pos.gainLoss && pos.gainLoss !== '0' && pos.gainLoss !== '0%';
+      if (needsName || needsPrefix || needsPrice) {
+        symbolsToHeal.add(formatFullStockCode(shortCode, pos.stockId || pos.stockCode));
+      }
+    }
+
+    const allTradeLists = [jnCache.trades || [], jnCache.recentTrades || []];
+    for (const list of allTradeLists) {
+      for (const t of list) {
+        const shortCode = normalizeStockCode(t.stockId || t.stockCode);
+        if (!shortCode) continue;
+        if (!t.stockName || t.stockName === '未知' || !/^(SH|SZ|BJ)\d{6}$/i.test(t.stockCode || '')) {
+          symbolsToHeal.add(formatFullStockCode(shortCode, t.stockId || t.stockCode));
+        }
+      }
+    }
+  }
+
+  if (symbolsToHeal.size === 0) return false;
+
+  const batchRes = await fetchTencentQuotesBatch([...symbolsToHeal]);
+  let mutated = false;
+
+  for (const jinNang of jinNangList) {
+    const jnId = String(jinNang.id);
+    const jnCache = cache[jnId];
+    if (!jnCache) continue;
+
+    for (const pos of (jnCache.positions || [])) {
+      const shortCode = normalizeStockCode(pos.stockId || pos.stockCode);
+      if (!shortCode) continue;
+      const fullCode = formatFullStockCode(shortCode, pos.stockId || pos.stockCode);
+      let quote = batchRes.quotes[fullCode];
+      if (!quote && (!pos.stockName || pos.stockName === '未知')) {
+        quote = await resolveStockFallback(shortCode, fullCode);
+      }
+      const meta = stockInfoCache[shortCode];
+      const nextCode = quote?.code || meta?.code || fullCode;
+      const nextName = (pos.stockName && pos.stockName !== '未知') ? pos.stockName : (quote?.name || meta?.name || '未知');
+
+      if (pos.stockCode !== nextCode) {
+        pos.stockCode = nextCode;
+        mutated = true;
+      }
+      if (pos.stockName !== nextName) {
+        pos.stockName = nextName;
+        mutated = true;
+      }
+      if (!pos.industry && meta?.ind_name) {
+        pos.industry = meta.ind_name;
+        mutated = true;
+      }
+      if (!pos.isCleared && !pos.currentPrice && quote?.currentPrice > 0 && pos.gainLoss && pos.gainLoss !== '0' && pos.gainLoss !== '0%') {
+        pos.currentPrice = quote.currentPrice;
+        pos.costBasis = calculateCostBasis(quote.currentPrice, pos.gainLoss);
+        if (pos.costBasis) {
+          await updateCostBasis(jnId, nextCode, pos.costBasis);
+        }
+        mutated = true;
+      }
+    }
+
+    for (const list of [jnCache.trades || [], jnCache.recentTrades || []]) {
+      for (const t of list) {
+        const shortCode = normalizeStockCode(t.stockId || t.stockCode);
+        if (!shortCode) continue;
+        const fullCode = formatFullStockCode(shortCode, t.stockId || t.stockCode);
+        if (!stockInfoCache[shortCode]?.name) {
+          await resolveStockFallback(shortCode, fullCode);
+        }
+        const meta = stockInfoCache[shortCode];
+        const nextCode = meta?.code || fullCode;
+        const nextName = (t.stockName && t.stockName !== '未知') ? t.stockName : (meta?.name || '未知');
+
+        if (t.stockCode !== nextCode) {
+          t.stockCode = nextCode;
+          mutated = true;
+        }
+        if (t.stockName !== nextName) {
+          t.stockName = nextName;
+          mutated = true;
+        }
+        if (!t.industry && meta?.ind_name) {
+          t.industry = meta.ind_name;
+          mutated = true;
+        }
+      }
+    }
+  }
+
+  if (mutated) {
+    await persistStockMetaCache();
+    await chrome.storage.local.set({ jinNangCache: cache });
+  }
+  return mutated;
 }
 
 async function getAllData() {
   const data = await chrome.storage.local.get(['settings', 'jinNangList', 'jinNangCache', 'serverHealth']);
   const jinNangList = data.jinNangList || [];
   const cache = data.jinNangCache || {};
+  await healCachedDataIfNeeded(cache, jinNangList);
+
   const positions = {};
   const todayTrades = {};
   const recentTrades = {};
@@ -937,7 +1308,11 @@ async function removeJinNang(jinNangId) {
 
 async function openStockPage(stockCode) {
   if (!stockCode) return;
-  await chrome.tabs.create({ url: CONFIG.XUEQIU_STOCK_URL + stockCode, active: true });
+  const fullCode = /^(SH|SZ|BJ)\d{6}$/i.test(stockCode)
+    ? stockCode.toUpperCase()
+    : formatFullStockCode(stockCode, stockCode);
+  if (!fullCode) return;
+  await chrome.tabs.create({ url: CONFIG.XUEQIU_STOCK_URL + fullCode, active: true });
 }
 
 // ============================================
@@ -945,8 +1320,39 @@ async function openStockPage(stockCode) {
 // ============================================
 
 function normalizeStockCode(stockId) {
-  let code = String(stockId);
-  return code.length > 6 ? code.slice(-6) : code;
+  if (stockId === null || stockId === undefined) return '';
+  const digits = String(stockId).trim().replace(/^[A-Za-z]+/, '');
+  if (!digits) return '';
+  return digits.length > 6 ? digits.slice(-6) : digits.padStart(6, '0');
+}
+
+function inferMarketPrefix(stockCode, stockId = null, market = null) {
+  if (stockId !== null && stockId !== undefined) {
+    const prefixMatch = String(stockId).trim().match(/^(SH|SZ|BJ)/i);
+    if (prefixMatch) return prefixMatch[1].toUpperCase();
+  }
+
+  if (market === 2 || market === '2') return 'SH';
+  if (market === 1 || market === '1') return 'SZ';
+  if (market === 3 || market === '3') return 'BJ';
+
+  if (stockId !== null && stockId !== undefined) {
+    const rawDigits = String(stockId).trim();
+    if (/^1\d{6}$/.test(rawDigits)) return 'SZ';
+  }
+
+  const code = normalizeStockCode(stockCode || stockId);
+  if (/^(60|68|50|51|52|56|58|110|111|113|118|900)/.test(code)) return 'SH';
+  if (/^(00|30|12|15|16|18|200)/.test(code)) return 'SZ';
+  if (/^(43|83|87|88|92)/.test(code)) return 'BJ';
+
+  return 'SH';
+}
+
+function formatFullStockCode(stockCode, stockId = null, market = null) {
+  const code = normalizeStockCode(stockCode || stockId);
+  if (!code) return '';
+  return inferMarketPrefix(code, stockId, market) + code;
 }
 
 function getTodayStartTimestamp() {

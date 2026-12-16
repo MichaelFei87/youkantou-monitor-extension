@@ -222,8 +222,7 @@ function bindSingleCardEvents(card) {
     posCard.addEventListener('click', () => {
       const stockCode = posCard.dataset.stock;
       if (stockCode) {
-        const url = `https://xueqiu.com/S/${stockCode}`;
-        chrome.tabs.create({ url, active: true });
+        openStockInXueqiu(stockCode);
       }
     });
   });
@@ -233,8 +232,7 @@ function bindSingleCardEvents(card) {
     tradeCard.addEventListener('click', () => {
       const stockCode = tradeCard.dataset.stock;
       if (stockCode) {
-        const url = `https://xueqiu.com/S/${stockCode}`;
-        chrome.tabs.create({ url, active: true });
+        openStockInXueqiu(stockCode);
       }
     });
   });
