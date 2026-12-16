@@ -15,18 +15,29 @@ const CONFIG = {
   ],
   MIN_ALARM_INTERVAL: 0.5,
   DEFAULT_POLL_INTERVAL: 1,
+  DEFAULT_THEME: 'blue',
   TAB_GROUP_NAME: '有看投锦囊刷新ing',
-  TAB_GROUP_COLOR: 'orange',
+  TAB_GROUP_PREFIX: '有看投·',
+  TAB_GROUP_COLOR: 'blue',
   PAGE_LOAD_TIMEOUT: 15000,
   DATA_WAIT_TIMEOUT: 8000,
   QUOTE_TIMEOUT: 5000,
+  MAX_STOCK_META_ENTRIES: 500,
+  MAX_RECENT_TRADES: 100,
+  MAX_NOTIFIED_TRADE_IDS: 120,
+  MAX_COST_BASIS_PER_JINNANG: 100,
+  HEAL_RETRY_COOLDOWN_MS: 60000,
 };
 
 const ALARM_NAME = 'youkantou-poll';
 const stockInfoCache = {};
 let stockMetaLoaded = false;
 let stockMetaLoadPromise = null;
+let stockMetaDirty = false;
+let initPromise = null;
 let lastQuoteWarning = null;
+const healAttemptAt = new Map();
+let isHealingInFlight = false;
 
 // ============================================
 // 全局存储互斥锁 - 杜绝并发 Read-Modify-Write 覆盖与脏写
@@ -61,15 +72,30 @@ function notifyDataUpdated() {
 
 const refreshQueue = {
   queue: [],
+  forcedIds: new Set(),
   isProcessing: false,
   currentJinNangId: null,
 };
 
-function addToRefreshQueue(jinNangIds) {
-  const ids = Array.isArray(jinNangIds) ? jinNangIds : [jinNangIds];
+function addToRefreshQueue(jinNangIds, { force = false } = {}) {
+  if (!force && !isWithinTradingHours()) {
+    console.log('[Queue] 当前处于周末或非交易时段，跳过自动入队刷新');
+    return;
+  }
+
+  const ids = (Array.isArray(jinNangIds) ? jinNangIds : [jinNangIds])
+    .filter(id => id !== null && id !== undefined && String(id).trim() !== '')
+    .map(id => String(id).trim());
+  const inQueueSet = new Set(refreshQueue.queue.map(String));
+  const currentId = refreshQueue.currentJinNangId ? String(refreshQueue.currentJinNangId) : null;
+
   for (const id of ids) {
-    if (!refreshQueue.queue.includes(id)) {
+    if (force) {
+      refreshQueue.forcedIds.add(id);
+    }
+    if (!inQueueSet.has(id) && id !== currentId) {
       refreshQueue.queue.push(id);
+      inQueueSet.add(id);
     }
   }
   console.log('[Queue] 队列更新:', refreshQueue.queue);
@@ -90,36 +116,48 @@ async function processRefreshQueue() {
   }
   
   refreshQueue.isProcessing = true;
-  
-  // 获取锦囊列表以便查找名称
-  const storageData = await chrome.storage.local.get(['jinNangList']);
-  const jinNangList = storageData.jinNangList || [];
-  
-  while (refreshQueue.queue.length > 0) {
-    const jinNangId = refreshQueue.queue.shift();
-    refreshQueue.currentJinNangId = jinNangId;
-    
-    // 查找锦囊名称
-    const jinNang = jinNangList.find(jn => String(jn.id) === String(jinNangId));
-    const jinNangName = jinNang?.name || `锦囊 ${jinNangId}`;
-    
-    notifyRefreshStatus(jinNangId, true);
-    
-    try {
-      await refreshSingleJinNang(jinNangId, jinNangName);
-    } catch (error) {
-      console.error('[Queue] 刷新锦囊失败:', jinNangId, error);
+  try {
+    while (refreshQueue.queue.length > 0) {
+      const jinNangId = String(refreshQueue.queue.shift());
+      const isForced = refreshQueue.forcedIds.has(jinNangId);
+      refreshQueue.forcedIds.delete(jinNangId);
+
+      if (!isForced && !isWithinTradingHours()) {
+        console.log('[Queue] 已进入非交易时段，终止剩余自动刷新任务:', jinNangId);
+        continue;
+      }
+
+      // 每次迭代实时读取最新 jinNangList，防止排队期间锦囊被删除或改名
+      const storageData = await chrome.storage.local.get(['jinNangList']);
+      const jinNangList = storageData.jinNangList || [];
+      const jinNang = jinNangList.find(jn => String(jn.id) === jinNangId);
+      if (!jinNang) {
+        console.log('[Queue] 锦囊已被移除，跳过刷新:', jinNangId);
+        continue;
+      }
+
+      refreshQueue.currentJinNangId = jinNangId;
+      const jinNangName = jinNang.name || `锦囊 ${jinNangId}`;
+
+      notifyRefreshStatus(jinNangId, true);
+
+      try {
+        await refreshSingleJinNang(jinNangId, jinNangName);
+      } catch (error) {
+        console.error('[Queue] 刷新锦囊失败:', jinNangId, error);
+      }
+
+      // 刷新完成后通知 - 在 tab 关闭后才通知
+      notifyRefreshStatus(jinNangId, false);
+
+      // 短暂延迟确保 UI 更新
+      await new Promise(r => setTimeout(r, 100));
     }
-    
-    // 刷新完成后通知 - 在 tab 关闭后才通知
-    notifyRefreshStatus(jinNangId, false);
-    
-    // 短暂延迟确保 UI 更新
-    await new Promise(r => setTimeout(r, 100));
+  } finally {
+    refreshQueue.isProcessing = false;
+    refreshQueue.currentJinNangId = null;
+    notifyRefreshStatus(null, false);
   }
-  
-  refreshQueue.isProcessing = false;
-  refreshQueue.currentJinNangId = null;
   if (!lastQuoteWarning) {
     await updateServerHealth({ ok: true });
   }
@@ -211,7 +249,9 @@ function waitForTabLoad(tabId) {
     };
 
     const onRemoved = (removedTabId) => {
-      if (removedTabId === tabId) cleanup();
+      if (removedTabId === tabId) {
+        cleanup();
+      }
     };
 
     chrome.tabs.onUpdated.addListener(onUpdated);
@@ -219,6 +259,7 @@ function waitForTabLoad(tabId) {
       chrome.tabs.onRemoved.addListener(onRemoved);
     }
 
+    // 检查是否已在注册监听前完成加载
     chrome.tabs.get(tabId).then((tabInfo) => {
       if (tabInfo?.status === 'complete' && !settleTimer) {
         settleTimer = setTimeout(cleanup, 800);
@@ -287,55 +328,108 @@ function waitForData(jinNangId, tabId = null) {
 
 let cachedTabGroupId = null;
 
-async function addTabToGroup(tabId, jinNangName) {
+function formatTabGroupTitle(jinNangName) {
+  return jinNangName ? `${CONFIG.TAB_GROUP_PREFIX}${jinNangName}` : CONFIG.TAB_GROUP_NAME;
+}
+
+function hasExtensionGroupTitle(title) {
+  if (typeof title !== 'string') return false;
+  return title === CONFIG.TAB_GROUP_NAME || title.startsWith(CONFIG.TAB_GROUP_PREFIX);
+}
+
+async function getSavedTabGroupId() {
+  if (cachedTabGroupId !== null) return cachedTabGroupId;
   try {
-    // 先尝试使用缓存的 groupId
-    if (cachedTabGroupId) {
-      try {
-        await chrome.tabs.group({ tabIds: tabId, groupId: cachedTabGroupId });
-        // 更新组标题和颜色
-        if (jinNangName) {
-          await chrome.tabGroups.update(cachedTabGroupId, { 
-            title: jinNangName,
-            color: CONFIG.TAB_GROUP_COLOR
-          });
-        }
-        console.log('[TabGroup] 使用缓存的组ID:', cachedTabGroupId);
-        return;
-      } catch (e) {
-        // 缓存的组可能已不存在
-        cachedTabGroupId = null;
+    if (chrome.storage.session) {
+      const data = await chrome.storage.session.get(['managedTabGroupId']);
+      if (typeof data.managedTabGroupId === 'number') {
+        cachedTabGroupId = data.managedTabGroupId;
       }
     }
-    
-    // 查找现有的我们创建的组（按标题前缀查找）
-    const tab = await chrome.tabs.get(tabId);
-    const allGroups = await chrome.tabGroups.query({ windowId: tab.windowId });
-    // 查找颜色匹配的组（可能是之前创建的）
-    const existingGroup = allGroups.find(g => 
-      g.color === CONFIG.TAB_GROUP_COLOR || 
-      g.color === 'purple' || g.color === 'blue' || g.color === 'cyan'
+  } catch (e) {}
+  return cachedTabGroupId;
+}
+
+async function saveTabGroupId(groupId) {
+  cachedTabGroupId = groupId;
+  try {
+    if (chrome.storage.session) {
+      if (groupId === null) {
+        await chrome.storage.session.remove('managedTabGroupId');
+      } else {
+        await chrome.storage.session.set({ managedTabGroupId: groupId });
+      }
+    }
+  } catch (e) {}
+}
+
+async function isSafeExtensionTabGroup(group, currentTabId) {
+  if (!group || typeof group.id !== 'number') return false;
+  try {
+    const tabsInGroup = await chrome.tabs.query({ groupId: group.id });
+    return tabsInGroup.every(t =>
+      t.id === currentTabId ||
+      !t.url ||
+      t.url === 'about:blank' ||
+      t.url.startsWith(CONFIG.YOUKANTOU_URL)
     );
-    
-    if (existingGroup) {
-      await chrome.tabs.group({ tabIds: tabId, groupId: existingGroup.id });
-      // 更新组标题和颜色
-      await chrome.tabGroups.update(existingGroup.id, { 
-        title: jinNangName || CONFIG.TAB_GROUP_NAME,
-        color: CONFIG.TAB_GROUP_COLOR
+  } catch (e) {
+    return false;
+  }
+}
+
+async function addTabToGroup(tabId, jinNangName) {
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    const groupTitle = formatTabGroupTitle(jinNangName);
+    const savedGroupId = await getSavedTabGroupId();
+
+    // 1. 优先尝试复用已记录且归属本扩展的 groupId
+    if (savedGroupId !== null) {
+      try {
+        const groupInfo = await chrome.tabGroups.get(savedGroupId);
+        if (groupInfo.windowId === tab.windowId && await isSafeExtensionTabGroup(groupInfo, tabId)) {
+          await chrome.tabs.group({ tabIds: tabId, groupId: savedGroupId });
+          await chrome.tabGroups.update(savedGroupId, {
+            title: groupTitle,
+            color: CONFIG.TAB_GROUP_COLOR,
+          });
+          console.log('[TabGroup] 复用已记录的专属组ID:', savedGroupId);
+          return;
+        }
+      } catch (e) {
+        // 已记录的组已关闭或不存在
+      }
+      await saveTabGroupId(null);
+    }
+
+    // 2. 按专属标题前缀 + 组内Tab域名双重校验查找扩展自建组，绝不误用用户自建同色标签组
+    const allGroups = await chrome.tabGroups.query({ windowId: tab.windowId });
+    let matchedGroup = null;
+    for (const candidate of allGroups) {
+      if (hasExtensionGroupTitle(candidate.title) && await isSafeExtensionTabGroup(candidate, tabId)) {
+        matchedGroup = candidate;
+        break;
+      }
+    }
+
+    if (matchedGroup) {
+      await chrome.tabs.group({ tabIds: tabId, groupId: matchedGroup.id });
+      await chrome.tabGroups.update(matchedGroup.id, {
+        title: groupTitle,
+        color: CONFIG.TAB_GROUP_COLOR,
       });
-      cachedTabGroupId = existingGroup.id;
-      console.log('[TabGroup] 加入现有组:', existingGroup.id);
+      await saveTabGroupId(matchedGroup.id);
+      console.log('[TabGroup] 加入现有专属组:', matchedGroup.id);
     } else {
-      // 创建新组
       const newGroupId = await chrome.tabs.group({ tabIds: tabId });
       await chrome.tabGroups.update(newGroupId, {
-        title: jinNangName || CONFIG.TAB_GROUP_NAME,
+        title: groupTitle,
         color: CONFIG.TAB_GROUP_COLOR,
-        collapsed: true
+        collapsed: true,
       });
-      cachedTabGroupId = newGroupId;
-      console.log('[TabGroup] 创建新组:', newGroupId);
+      await saveTabGroupId(newGroupId);
+      console.log('[TabGroup] 创建新专属组:', newGroupId);
     }
   } catch (e) {
     console.error('[TabGroup] 添加Tab到组失败:', e);
@@ -343,40 +437,57 @@ async function addTabToGroup(tabId, jinNangName) {
 }
 
 // ============================================
-// 初始化
+// 初始化与 MV3 Service Worker 唤醒自检
 // ============================================
+
+async function ensureInitialized({ resetAlarm = false } = {}) {
+  if (!initPromise) {
+    initPromise = (async () => {
+      await initializeStorage();
+      await loadThemeColor();
+      await ensureStockMetaLoaded();
+      if (chrome.alarms?.get) {
+        const existingAlarm = await chrome.alarms.get(ALARM_NAME);
+        if (!existingAlarm) {
+          await setupAlarm();
+        }
+      }
+    })().catch((e) => {
+      initPromise = null;
+      console.error('[Init] Service Worker 初始化失败:', e);
+    });
+  }
+  await initPromise;
+  if (resetAlarm) {
+    await setupAlarm();
+  }
+}
 
 chrome.runtime.onInstalled.addListener(async () => {
   console.log('有看投锦囊监控已安装');
   createContextMenus();
-  await initializeStorage();
-  await setupAlarm();
-  await loadThemeColor();
-  
-  const data = await chrome.storage.local.get(['jinNangList']);
-  const jinNangList = data.jinNangList || [];
-  if (jinNangList.length > 0) {
-    addToRefreshQueue(jinNangList.map(jn => jn.id));
-  }
+  await ensureInitialized({ resetAlarm: true });
+  // 遵循周末及非交易时段不自动刷新的规则
+  await triggerFullRefresh({ force: false });
 });
 
 chrome.runtime.onStartup.addListener(async () => {
   console.log('有看投锦囊监控已启动');
-  await setupAlarm();
-  await loadThemeColor();
+  await ensureInitialized({ resetAlarm: true });
 });
 
 // 加载保存的主题颜色
 async function loadThemeColor() {
   const data = await chrome.storage.local.get(['theme']);
-  const theme = data.theme || 'orange';
+  const theme = data.theme || CONFIG.DEFAULT_THEME;
   const tabGroupColorMap = {
     'purple': 'purple',
     'blue': 'blue',
     'teal': 'cyan',
-    'orange': 'orange'
+    'green': 'green',
+    'orange': 'orange',
   };
-  CONFIG.TAB_GROUP_COLOR = tabGroupColorMap[theme] || 'orange';
+  CONFIG.TAB_GROUP_COLOR = tabGroupColorMap[theme] || 'blue';
 }
 
 chrome.action.onClicked.addListener((tab) => {
@@ -384,8 +495,15 @@ chrome.action.onClicked.addListener((tab) => {
 });
 
 function createContextMenus() {
-  chrome.contextMenus.create({ id: 'openSidePanel', title: '打开锦囊监控', contexts: ['action'] });
-  chrome.contextMenus.create({ id: 'forceRefresh', title: '立即刷新数据', contexts: ['action'] });
+  const registerItems = () => {
+    chrome.contextMenus.create({ id: 'openSidePanel', title: '打开锦囊监控', contexts: ['action'] });
+    chrome.contextMenus.create({ id: 'forceRefresh', title: '立即刷新数据', contexts: ['action'] });
+  };
+  if (chrome.contextMenus.removeAll) {
+    chrome.contextMenus.removeAll(() => registerItems());
+  } else {
+    registerItems();
+  }
 }
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
@@ -397,26 +515,107 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 });
 
 async function initializeStorage() {
-  const data = await chrome.storage.local.get(['settings', 'jinNangList', 'jinNangCache', 'lastCheckTime']);
-  if (!data.settings) {
-    await chrome.storage.local.set({ settings: { enabled: true, pollInterval: CONFIG.DEFAULT_POLL_INTERVAL } });
+  return withStorageLock(async () => {
+    const data = await chrome.storage.local.get([
+      'settings',
+      'jinNangList',
+      'jinNangCache',
+      'costBasisCache',
+      'lastCheckTime',
+    ]);
+    const patch = {};
+
+    if (!data.settings || typeof data.settings !== 'object') {
+      patch.settings = { enabled: true, pollInterval: CONFIG.DEFAULT_POLL_INTERVAL };
+    }
+    const rawList = Array.isArray(data.jinNangList) ? data.jinNangList : null;
+    // 区分“首次未初始化 (undefined/null)”与“用户主动删空 ([])”
+    const normalizedList = rawList === null
+      ? CONFIG.DEFAULT_JINNANG.map(jn => ({ id: String(jn.id), name: jn.name }))
+      : deduplicateJinNangList(rawList);
+
+    if (!rawList || JSON.stringify(rawList) !== JSON.stringify(normalizedList)) {
+      patch.jinNangList = normalizedList;
+    }
+
+    const validIds = new Set(normalizedList.map(jn => String(jn.id)));
+    const rawCache = (data.jinNangCache && typeof data.jinNangCache === 'object') ? data.jinNangCache : null;
+    if (!rawCache) {
+      patch.jinNangCache = {};
+    } else {
+      let cachePruned = false;
+      const cleanedCache = { ...rawCache };
+      for (const key of Object.keys(cleanedCache)) {
+        if (!validIds.has(String(key))) {
+          delete cleanedCache[key];
+          cachePruned = true;
+        }
+      }
+      if (cachePruned) patch.jinNangCache = cleanedCache;
+    }
+
+    if (data.costBasisCache && typeof data.costBasisCache === 'object') {
+      const cleanedCost = pruneCostBasisCache(data.costBasisCache, validIds);
+      if (cleanedCost.mutated) {
+        patch.costBasisCache = cleanedCost.cache;
+      }
+    }
+
+    if (Object.keys(patch).length > 0) {
+      await chrome.storage.local.set(patch);
+    }
+    if (data.lastCheckTime) {
+      await chrome.storage.local.remove('lastCheckTime');
+      console.log('[初始化] 已清理旧的全局 lastCheckTime');
+    }
+  });
+}
+
+function deduplicateJinNangList(list) {
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    if (!item || item.id === undefined || item.id === null) continue;
+    const id = String(item.id).trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ id, name: item.name || `锦囊 ${id}` });
   }
-  if (!data.jinNangList || data.jinNangList.length === 0) {
-    await chrome.storage.local.set({ jinNangList: CONFIG.DEFAULT_JINNANG });
+  return out;
+}
+
+function pruneCostBasisCache(rawCostCache, validJinNangIds = null) {
+  const nextCache = {};
+  let mutated = false;
+
+  for (const [jnId, stocks] of Object.entries(rawCostCache || {})) {
+    if (validJinNangIds && !validJinNangIds.has(String(jnId))) {
+      mutated = true;
+      continue;
+    }
+    if (!stocks || typeof stocks !== 'object') {
+      mutated = true;
+      continue;
+    }
+    const entries = Object.entries(stocks).filter(([, v]) => v && Number.isFinite(v.costBasis) && v.costBasis > 0);
+    if (entries.length !== Object.keys(stocks).length) {
+      mutated = true;
+    }
+    if (entries.length > CONFIG.MAX_COST_BASIS_PER_JINNANG) {
+      entries.sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0));
+      entries.length = CONFIG.MAX_COST_BASIS_PER_JINNANG;
+      mutated = true;
+    }
+    nextCache[jnId] = Object.fromEntries(entries);
   }
-  if (!data.jinNangCache) {
-    await chrome.storage.local.set({ jinNangCache: {} });
-  }
-  // 清理旧的全局 lastCheckTime（已迁移到每个锦囊独立存储）
-  if (data.lastCheckTime) {
-    await chrome.storage.local.remove('lastCheckTime');
-    console.log('[初始化] 已清理旧的全局 lastCheckTime');
-  }
+
+  return { cache: nextCache, mutated };
 }
 
 async function setupAlarm() {
   const data = await chrome.storage.local.get(['settings']);
-  const interval = data.settings?.pollInterval || CONFIG.DEFAULT_POLL_INTERVAL;
+  const rawInterval = Number(data.settings?.pollInterval);
+  const interval = Number.isFinite(rawInterval) && rawInterval > 0 ? rawInterval : CONFIG.DEFAULT_POLL_INTERVAL;
   await chrome.alarms.clear(ALARM_NAME);
   chrome.alarms.create(ALARM_NAME, { periodInMinutes: Math.max(interval, CONFIG.MIN_ALARM_INTERVAL) });
   console.log('已设置轮询间隔: ' + interval + ' 分钟');
@@ -424,6 +623,7 @@ async function setupAlarm() {
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === ALARM_NAME) {
+    await ensureInitialized();
     if (refreshQueue.isProcessing || refreshQueue.queue.length > 0) {
       console.log('[Alarm] 队列未清空，跳过本次刷新周期');
       return;
@@ -433,28 +633,46 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
 });
 
 // ============================================
-// 交易时间检查 (北京时间 9:15 - 15:05)
+// 交易时间检查 (北京时间 周一至周五 09:15-11:32, 12:58-15:05)
 // ============================================
 
-function isWithinTradingHours() {
-  // 获取当前北京时间 (UTC+8)
-  const now = new Date();
-  const utcTime = now.getTime() + now.getTimezoneOffset() * 60000;
-  const beijingTime = new Date(utcTime + 8 * 3600000);
-  
-  const hours = beijingTime.getHours();
-  const minutes = beijingTime.getMinutes();
+function getTradingSessionStatus(nowMs = Date.now()) {
+  // 按北京时间 (UTC+8) 计算星期与时分，不受运行环境本地时区/夏令时影响
+  const beijingDate = new Date(nowMs + 8 * 3600 * 1000);
+  const day = beijingDate.getUTCDay(); // 0 = 周日, 6 = 周六
+  const hours = beijingDate.getUTCHours();
+  const minutes = beijingDate.getUTCMinutes();
+  const timeStr = `${hours}:${minutes.toString().padStart(2, '0')}`;
+
+  if (day === 0 || day === 6) {
+    const dayLabel = day === 0 ? '周日' : '周六';
+    return { isTrading: false, reason: 'weekend', label: '周末休市', detail: `${dayLabel} ${timeStr}` };
+  }
+
   const currentMinutes = hours * 60 + minutes;
-  
-  // 交易时间: 9:15 (555分钟) 到 15:05 (905分钟)
-  const tradingStart = 9 * 60 + 15;  // 9:15 = 555
-  const tradingEnd = 15 * 60 + 5;    // 15:05 = 905
-  
-  const isWithin = currentMinutes >= tradingStart && currentMinutes <= tradingEnd;
-  
-  console.log(`[时间检查] 北京时间 ${hours}:${minutes.toString().padStart(2, '0')}, 交易时段: ${isWithin ? '是' : '否'}`);
-  
-  return isWithin;
+  const morningStart = 9 * 60 + 15;   // 09:15 (含集合竞价)
+  const morningEnd = 11 * 60 + 32;    // 11:32 (含收盘缓冲)
+  const afternoonStart = 12 * 60 + 58; // 12:58 (午盘开盘前预热)
+  const afternoonEnd = 15 * 60 + 5;   // 15:05 (含收盘结算缓冲)
+
+  const inMorning = currentMinutes >= morningStart && currentMinutes <= morningEnd;
+  const inAfternoon = currentMinutes >= afternoonStart && currentMinutes <= afternoonEnd;
+
+  if (inMorning || inAfternoon) {
+    return { isTrading: true, reason: 'trading', label: '交易时段', detail: timeStr };
+  }
+
+  if (currentMinutes > morningEnd && currentMinutes < afternoonStart) {
+    return { isTrading: false, reason: 'lunch', label: '午间休市', detail: timeStr };
+  }
+
+  return { isTrading: false, reason: 'off_hours', label: '休市待命', detail: timeStr };
+}
+
+function isWithinTradingHours(nowMs = Date.now()) {
+  const status = getTradingSessionStatus(nowMs);
+  console.log(`[时间检查] 北京时间 ${status.detail} (${status.label}), 允许自动刷新: ${status.isTrading ? '是' : '否'}`);
+  return status.isTrading;
 }
 
 async function triggerFullRefresh({ force = false } = {}) {
@@ -468,14 +686,14 @@ async function triggerFullRefresh({ force = false } = {}) {
     console.log('没有监控的锦囊');
     return;
   }
-  
-  // 非强制刷新时检查是否在交易时间内
+
+  // 非手动强制刷新时，严格拦截周末与非交易时段
   if (!force && !isWithinTradingHours()) {
-    console.log('[刷新] 当前不在交易时段(北京时间9:15-15:05)，跳过自动刷新');
+    console.log('[刷新] 当前处于周末或非交易时段，跳过自动刷新');
     return;
   }
-  
-  addToRefreshQueue(jinNangList.map(jn => jn.id));
+
+  addToRefreshQueue(jinNangList.map(jn => jn.id), { force });
 }
 
 // ============================================
@@ -527,6 +745,7 @@ function isUnmaskedValue(val) {
   if (typeof val !== 'string') return false;
   const trimmed = val.trim();
   if (!trimmed || trimmed === '未知') return false;
+  // 拦截 "***"、"60****" 等脱敏占位符，同时保留合法的 "*STxxx" 股票简称
   if (/^\*+$/.test(trimmed) || /\*{2,}/.test(trimmed)) return false;
   return true;
 }
@@ -557,6 +776,122 @@ function isThreeDecimalSecurity(stockCode, secType = '', priceHint = null) {
   return false;
 }
 
+function findCurrentHoldingCycle(shortCode, allTrades) {
+  if (!shortCode || !Array.isArray(allTrades) || allTrades.length === 0) {
+    return { openTrade: null, hasSubsequentAdjustments: false };
+  }
+
+  const matched = allTrades
+    .filter(t => normalizeStockCode(t.stockCode || t.stockId) === shortCode)
+    .sort((a, b) => (b.tradeTime || 0) - (a.tradeTime || 0));
+
+  let hasSubsequentAdjustments = false;
+  for (const trade of matched) {
+    if (trade.tradeCategory === 'close') {
+      break;
+    }
+    if (trade.tradeCategory === 'open') {
+      return { openTrade: trade, hasSubsequentAdjustments };
+    }
+    if (trade.tradeCategory === 'add' || trade.tradeCategory === 'reduce') {
+      hasSubsequentAdjustments = true;
+    }
+  }
+
+  return { openTrade: null, hasSubsequentAdjustments };
+}
+
+function reconcilePositionsWithTrades(positions, allTrades, jnCostCache = {}) {
+  if (!Array.isArray(positions) || positions.length === 0) return false;
+  const todayStart = getTodayStartTimestamp();
+  let costCacheMutated = false;
+
+  for (const pos of positions) {
+    const shortCode = normalizeStockCode(pos.stockCode || pos.stockId);
+    if (!shortCode || pos.isCleared) {
+      pos.openedAt = null;
+      pos.isOpenedToday = false;
+      continue;
+    }
+
+    const { openTrade, hasSubsequentAdjustments } = findCurrentHoldingCycle(shortCode, allTrades);
+    pos.openedAt = openTrade?.tradeTime || null;
+    pos.isOpenedToday = Boolean(openTrade && openTrade.tradeTime >= todayStart);
+
+    // 仅当未获取到明文成本、且涨跌幅为 0%（刚建仓尚未跳点）或缺失反推成本时，才使用建仓委托价兜底；
+    // 避免委托价与实际成交均价/跨快照现价存在偏差时，出现“现价 > 成本 但收益率为负”的矛盾
+    const parsedGain = parsePercentValue(pos.gainLoss);
+    const shouldUseOpenPrice = !pos.hasExactCostBasis &&
+      pos.isOpenedToday &&
+      !hasSubsequentAdjustments &&
+      (!pos.costBasis || parsedGain === null || parsedGain === 0);
+
+    if (shouldUseOpenPrice) {
+      const openPrice = parseFloat(openTrade?.price);
+      if (Number.isFinite(openPrice) && openPrice > 0) {
+        pos.costBasis = openPrice;
+        if (pos.stockCode) {
+          jnCostCache[pos.stockCode] = { costBasis: openPrice, updatedAt: Date.now() };
+          costCacheMutated = true;
+        }
+      }
+    }
+  }
+
+  return costCacheMutated;
+}
+
+function upsertStockMeta(shortCode, fields) {
+  if (!shortCode || !fields) return;
+  const prev = stockInfoCache[shortCode] || {};
+  const nextCode = fields.code || prev.code || '';
+  const nextName = isUnmaskedValue(fields.name) ? fields.name.trim() : (prev.name || '');
+  const nextInd = isUnmaskedValue(fields.ind_name) ? fields.ind_name.trim() : (prev.ind_name || '');
+  const nextSecType = fields.secType || prev.secType || '';
+
+  if (!nextName && !nextInd && !nextCode) return;
+
+  const changed =
+    prev.code !== nextCode ||
+    prev.name !== nextName ||
+    prev.ind_name !== nextInd ||
+    prev.secType !== nextSecType;
+
+  stockInfoCache[shortCode] = {
+    code: nextCode,
+    name: nextName,
+    ind_name: nextInd,
+    secType: nextSecType,
+    updatedAt: Date.now(),
+  };
+
+  if (changed && nextName) {
+    stockMetaDirty = true;
+  }
+}
+
+function mergeRecentTrades(existingTrades = [], incomingTrades = []) {
+  const byId = new Map();
+  // 新抓取的记录优先（可能补齐了股票名/行业），同时保留更早的历史记录防翻页丢失
+  for (const t of [...(incomingTrades || []), ...(existingTrades || [])]) {
+    if (!t || !t.id) continue;
+    const prev = byId.get(t.id);
+    if (!prev) {
+      byId.set(t.id, t);
+    } else {
+      byId.set(t.id, {
+        ...prev,
+        ...t,
+        stockName: isUnmaskedValue(t.stockName) ? t.stockName : (prev.stockName || t.stockName),
+        industry: t.industry || prev.industry || '',
+      });
+    }
+  }
+  return [...byId.values()]
+    .sort((a, b) => (b.tradeTime || 0) - (a.tradeTime || 0))
+    .slice(0, CONFIG.MAX_RECENT_TRADES);
+}
+
 async function parseRepoList(data) {
   if (!data || !data.detail || !data.detail.items) {
     return { positions: [], costUpdates: {}, hadQuoteFailure: false };
@@ -578,13 +913,11 @@ async function parseRepoList(data) {
     const industryName = isUnmaskedValue(item.industryName) ? item.industryName.trim() : '';
     const unmaskedName = isUnmaskedValue(item.securitiesName) ? item.securitiesName.trim() : '';
     if (industryName || unmaskedName) {
-      const prev = stockInfoCache[shortCode] || { code: fullCode };
-      stockInfoCache[shortCode] = {
-        ...prev,
-        code: prev.code || fullCode,
-        name: unmaskedName || prev.name || '',
-        ind_name: industryName || prev.ind_name || '',
-      };
+      upsertStockMeta(shortCode, {
+        code: fullCode,
+        name: unmaskedName,
+        ind_name: industryName,
+      });
     }
   }
 
@@ -665,6 +998,8 @@ async function parseRepoList(data) {
       costBasis: costBasis,
       hasExactCostBasis: hasExactCostBasis,
       isCleared: isCleared,
+      openedAt: null,
+      isOpenedToday: false,
     });
   }
 
@@ -689,13 +1024,10 @@ async function parseTradePage(data, jinNangId) {
     if (!shortCode) continue;
     const fullCode = formatFullStockCode(shortCode, item.stockId, item.market);
     if (isUnmaskedValue(item.secuName)) {
-      const prev = stockInfoCache[shortCode] || {};
-      stockInfoCache[shortCode] = {
-        ...prev,
-        code: prev.code || fullCode,
+      upsertStockMeta(shortCode, {
+        code: fullCode,
         name: item.secuName.trim(),
-        ind_name: prev.ind_name || '',
-      };
+      });
     } else if (!stockInfoCache[shortCode]?.name) {
       missingSymbols.push(fullCode);
     }
@@ -719,8 +1051,8 @@ async function parseTradePage(data, jinNangId) {
 
     // 解析交易类型: 建仓/加仓/减仓/清仓
     const tradeTypeName = item.tradeTypeName || '';
-    const beforeScale = item.beforeScale || 0;
-    const afterScale = item.afterScale || 0;
+    const beforeScale = Number(item.beforeScale) || 0;
+    const afterScale = Number(item.afterScale) || 0;
 
     let tradeCategory = 'other';
     let displayType = tradeTypeName;
@@ -788,7 +1120,14 @@ async function ensureStockMetaLoaded() {
         const saved = data.stockMetaCache || {};
         for (const [key, val] of Object.entries(saved)) {
           if (val && isUnmaskedValue(val.name)) {
-            stockInfoCache[key] = { ...val, ...stockInfoCache[key] };
+            stockInfoCache[key] = {
+              code: val.code || '',
+              name: val.name.trim(),
+              ind_name: val.ind_name || '',
+              secType: val.secType || '',
+              updatedAt: val.updatedAt || 0,
+              ...stockInfoCache[key],
+            };
           }
         }
         stockMetaLoaded = true;
@@ -803,21 +1142,32 @@ async function ensureStockMetaLoaded() {
 }
 
 async function persistStockMetaCache() {
-  try {
-    const toSave = {};
-    for (const [key, val] of Object.entries(stockInfoCache)) {
-      if (val && val.name) {
+  if (!stockMetaDirty) return;
+  stockMetaDirty = false;
+  return withStorageLock(async () => {
+    try {
+      const entries = Object.entries(stockInfoCache)
+        .filter(([, val]) => val && isUnmaskedValue(val.name));
+      if (entries.length > CONFIG.MAX_STOCK_META_ENTRIES) {
+        entries.sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0));
+        entries.length = CONFIG.MAX_STOCK_META_ENTRIES;
+      }
+      const toSave = {};
+      for (const [key, val] of entries) {
         toSave[key] = {
           code: val.code,
           name: val.name,
           ind_name: val.ind_name || '',
+          secType: val.secType || '',
+          updatedAt: val.updatedAt || Date.now(),
         };
       }
+      await chrome.storage.local.set({ stockMetaCache: toSave });
+    } catch (e) {
+      stockMetaDirty = true;
+      console.error('[StockMeta] 保存缓存失败:', e);
     }
-    await chrome.storage.local.set({ stockMetaCache: toSave });
-  } catch (e) {
-    console.error('[StockMeta] 保存缓存失败:', e);
-  }
+  });
 }
 
 function parseTencentQuoteText(text) {
@@ -849,14 +1199,11 @@ function parseTencentQuoteText(text) {
       secType,
     };
 
-    const prev = stockInfoCache[shortCode] || {};
-    stockInfoCache[shortCode] = {
-      ...prev,
+    upsertStockMeta(shortCode, {
       code: fullCode,
       name,
-      ind_name: prev.ind_name || '',
-      secType: secType || prev.secType || '',
-    };
+      secType,
+    });
   }
   return quotes;
 }
@@ -926,15 +1273,11 @@ async function fetchStockInfoFromEastmoney(shortCode) {
     }
 
     const fullCode = prefix + shortCode;
-    const prev = stockInfoCache[shortCode] || {};
-    const info = {
-      ...prev,
+    upsertStockMeta(shortCode, {
       code: fullCode,
       name: hit.Name.trim(),
-      ind_name: prev.ind_name || '',
-    };
-    stockInfoCache[shortCode] = info;
-    return info;
+    });
+    return stockInfoCache[shortCode] || null;
   } catch (error) {
     console.error('[EastmoneySuggest] 请求失败:', shortCode, error);
     return null;
@@ -1025,40 +1368,6 @@ function calculateCostBasis(currentPrice, gainLossPercent, options = {}) {
   return Math.round(rawCost * factor) / factor;
 }
 
-// 根据成本价和卖出价格计算收益率
-function calculateReturnRate(costBasis, sellPrice) {
-  if (!costBasis || costBasis === 0 || !sellPrice) return null;
-  const returnRate = ((sellPrice - costBasis) / costBasis) * 100;
-  return Math.round(returnRate * 100) / 100;
-}
-
-// 更新成本价缓存
-async function updateCostBasis(jinNangId, stockCode, costBasis) {
-  const data = await chrome.storage.local.get(['costBasisCache']);
-  const cache = data.costBasisCache || {};
-  if (!cache[jinNangId]) cache[jinNangId] = {};
-  cache[jinNangId][stockCode] = { costBasis, updatedAt: Date.now() };
-  await chrome.storage.local.set({ costBasisCache: cache });
-}
-
-// 获取成本价
-async function getCostBasis(jinNangId, stockCode) {
-  const data = await chrome.storage.local.get(['costBasisCache']);
-  const cache = data.costBasisCache || {};
-  return cache[jinNangId]?.[stockCode]?.costBasis || null;
-}
-
-// ============================================
-// 缓存管理
-// ============================================
-
-async function updateJinNangCache(jinNangId, positions, trades) {
-  const data = await chrome.storage.local.get(['jinNangCache']);
-  const cache = data.jinNangCache || {};
-  cache[jinNangId] = { positions, trades, fetchedAt: Date.now() };
-  await chrome.storage.local.set({ jinNangCache: cache });
-}
-
 // ============================================
 // 通知
 // ============================================
@@ -1125,6 +1434,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
 async function handleMessage(message, sender, sendResponse) {
   try {
+    await ensureInitialized();
     switch (message.type) {
       case 'GET_DATA':
         sendResponse(await getAllData());
@@ -1145,7 +1455,7 @@ async function handleMessage(message, sender, sendResponse) {
         sendResponse({ success: true });
         break;
       case 'REFRESH_SINGLE':
-        addToRefreshQueue(message.jinNangId);
+        addToRefreshQueue(message.jinNangId, { force: true });
         sendResponse({ success: true });
         break;
       case 'OPEN_STOCK_PAGE':
@@ -1159,8 +1469,12 @@ async function handleMessage(message, sender, sendResponse) {
         await enqueueInterceptedData(message.dataType, message.jinNangId, message.data);
         sendResponse({ success: true });
         break;
+      case 'UPDATE_COLLAPSED_IDS':
+        await updateCollapsedIds(message.collapsedIds);
+        sendResponse({ success: true });
+        break;
       case 'UPDATE_TAB_GROUP_COLOR':
-        CONFIG.TAB_GROUP_COLOR = message.color || 'purple';
+        CONFIG.TAB_GROUP_COLOR = message.color || 'blue';
         sendResponse({ success: true });
         break;
       default:
@@ -1172,7 +1486,7 @@ async function handleMessage(message, sender, sendResponse) {
   }
 }
 
-// 串行化拦截响应并在落盘阶段使用全局存储互斥锁，防止并发覆盖或已删除锦囊复活
+// 串行化处理拦截响应，网络拉取在存储锁外完成，落盘阶段通过全局存储锁原子提交
 let interceptChain = Promise.resolve();
 function enqueueInterceptedData(dataType, jinNangId, data) {
   interceptChain = interceptChain
@@ -1186,11 +1500,16 @@ async function handleInterceptedData(dataType, jinNangId, data) {
   const jnId = String(jinNangId).trim();
   if (!jnId) return;
 
+  // 先快速校验是否在监控列表中，避免无关页面白跑行情请求
   const precheck = await chrome.storage.local.get(['jinNangList']);
-  if (!(precheck.jinNangList || []).some(jn => String(jn.id) === jnId)) {
+  const preList = precheck.jinNangList || [];
+  if (!preList.some(jn => String(jn.id) === jnId)) {
     return;
   }
 
+  console.log('收到拦截数据:', dataType, jnId);
+
+  // 第一阶段（无存储锁）：解析业务数据并拉取外部实时行情，不持有旧快照
   let parsedRepo = null;
   let parsedTrades = null;
   let parsedSummary = null;
@@ -1206,25 +1525,37 @@ async function handleInterceptedData(dataType, jinNangId, data) {
     return;
   }
 
-  const pendingNotifications = [];
+  // 第二阶段（全局存储锁内）：读取最新存储快照、合并校验并原子写入
+  let pendingNotifications = [];
   let committed = false;
 
   await withStorageLock(async () => {
     const storageData = await chrome.storage.local.get(['jinNangList', 'jinNangCache', 'costBasisCache']);
     const jinNangList = storageData.jinNangList || [];
     const jinNang = jinNangList.find(jn => String(jn.id) === jnId);
-    if (!jinNang) return;
+    if (!jinNang) {
+      console.log('[Intercept] 锦囊在解析期间已被删除，放弃写入:', jnId);
+      return;
+    }
 
     const cache = storageData.jinNangCache || {};
     const costBasisCache = storageData.costBasisCache || {};
     if (!costBasisCache[jnId]) costBasisCache[jnId] = {};
 
     if (!cache[jnId]) {
-      cache[jnId] = { positions: [], trades: [], recentTrades: [], fetchedAt: Date.now(), lastCheckTime: Date.now() };
+      cache[jnId] = {
+        positions: [],
+        trades: [],
+        recentTrades: [],
+        fetchedAt: 0,
+        tradesInitialized: false,
+        notifiedTradeIds: [],
+      };
     }
 
     const entry = cache[jnId];
     const now = Date.now();
+    const todayStart = getTodayStartTimestamp(now);
     const patch = { jinNangCache: cache };
     let costMutated = false;
 
@@ -1233,7 +1564,8 @@ async function handleInterceptedData(dataType, jinNangId, data) {
         costBasisCache[jnId][code] = val;
         costMutated = true;
       }
-      entry.positions = parsedRepo.positions.map((pos) => {
+
+      const positions = parsedRepo.positions.map((pos) => {
         if (pos.costBasis) return pos;
         const shortCode = normalizeStockCode(pos.stockCode || pos.stockId);
         const fallbackCost = costBasisCache[jnId]?.[pos.stockCode]?.costBasis
@@ -1241,33 +1573,80 @@ async function handleInterceptedData(dataType, jinNangId, data) {
           || null;
         return fallbackCost ? { ...pos, costBasis: fallbackCost } : pos;
       });
+
+      const knownTrades = entry.recentTrades?.length ? entry.recentTrades : (entry.trades || []);
+      if (reconcilePositionsWithTrades(positions, knownTrades, costBasisCache[jnId])) {
+        costMutated = true;
+      }
+
+      entry.positions = positions;
       entry.fetchedAt = now;
       entry.positionsFetchedAt = now;
+      console.log('更新持仓数据:', jnId, positions.length, '只');
     } else if (parsedTrades) {
-      entry.trades = parsedTrades.trades;
-      entry.recentTrades = parsedTrades.recentTrades || [];
+      const mergedRecent = mergeRecentTrades(entry.recentTrades || [], parsedTrades.recentTrades || []);
+      const todayTrades = mergedRecent.filter(t => (t.tradeTime || 0) >= todayStart);
+
+      entry.recentTrades = mergedRecent;
+      entry.trades = todayTrades;
       entry.fetchedAt = now;
       entry.tradesFetchedAt = now;
+      console.log('更新交易数据:', jnId, todayTrades.length, '笔今日,', mergedRecent.length, '笔历史');
+
+      if (Array.isArray(entry.positions) && entry.positions.length > 0) {
+        if (reconcilePositionsWithTrades(entry.positions, mergedRecent, costBasisCache[jnId])) {
+          costMutated = true;
+        }
+      }
 
       if (parsedTrades.name && parsedTrades.name !== jinNang.name) {
         jinNang.name = parsedTrades.name;
         patch.jinNangList = jinNangList;
       }
 
-      const jnLastCheckTime = entry.lastCheckTime || 0;
-      for (const trade of parsedTrades.trades.filter(t => t.tradeTime > jnLastCheckTime)) {
-        pendingNotifications.push({ trade, jinNang: { ...jinNang } });
+      // 基于交易唯一ID去重通知（彻底解决本机与服务端时钟偏差导致漏报或重复弹窗问题）
+      const notifiedList = Array.isArray(entry.notifiedTradeIds) ? [...entry.notifiedTradeIds] : [];
+      const notifiedSet = new Set(notifiedList);
+
+      if (!entry.tradesInitialized) {
+        // 兼容旧版：若已有历史 lastCheckTime，则仅推送大于该水位的今日新交易；全新添加锦囊则将当前已有交易记为基线不轰炸通知
+        const legacyCheckTime = typeof entry.lastCheckTime === 'number' ? entry.lastCheckTime : null;
+        for (const t of todayTrades) {
+          if (legacyCheckTime !== null && t.tradeTime > legacyCheckTime) {
+            pendingNotifications.push({ trade: t, jinNang: { ...jinNang } });
+          }
+          if (!notifiedSet.has(t.id)) {
+            notifiedSet.add(t.id);
+            notifiedList.push(t.id);
+          }
+        }
+        entry.tradesInitialized = true;
+      } else {
+        // 按时间正序推送尚未通知过的今日交易
+        const chronologicalToday = [...todayTrades].sort((a, b) => (a.tradeTime || 0) - (b.tradeTime || 0));
+        for (const t of chronologicalToday) {
+          if (!notifiedSet.has(t.id)) {
+            pendingNotifications.push({ trade: t, jinNang: { ...jinNang } });
+            notifiedSet.add(t.id);
+            notifiedList.push(t.id);
+          }
+        }
       }
+
+      entry.notifiedTradeIds = notifiedList.slice(-CONFIG.MAX_NOTIFIED_TRADE_IDS);
       entry.lastCheckTime = now;
     } else if (parsedSummary) {
       entry.summary = parsedSummary;
       entry.fetchedAt = now;
       entry.summaryFetchedAt = now;
+      console.log('更新账户概览:', jnId);
     }
 
     if (costMutated) {
-      patch.costBasisCache = costBasisCache;
+      const validIds = new Set(jinNangList.map(item => String(item.id)));
+      patch.costBasisCache = pruneCostBasisCache(costBasisCache, validIds).cache;
     }
+
     await chrome.storage.local.set(patch);
     committed = true;
   });
@@ -1287,10 +1666,11 @@ async function handleInterceptedData(dataType, jinNangId, data) {
   notifyDataUpdated();
 }
 
-async function healCachedDataIfNeeded(cache, jinNangList) {
-  await ensureStockMetaLoaded();
+function collectSymbolsNeedingHeal(cache, jinNangList) {
+  const now = Date.now();
+  const inTrading = getTradingSessionStatus(now).isTrading;
+  const symbols = new Set();
 
-  const symbolsToHeal = new Set();
   for (const jinNang of jinNangList) {
     const jnCache = cache[String(jinNang.id)];
     if (!jnCache) continue;
@@ -1300,71 +1680,14 @@ async function healCachedDataIfNeeded(cache, jinNangList) {
       if (!shortCode) continue;
       const needsName = !isUnmaskedValue(pos.stockName);
       const needsPrefix = !/^(SH|SZ|BJ)\d{6}$/i.test(pos.stockCode || '');
-      const needsPrice = !pos.isCleared && !pos.currentPrice;
+      // 非交易时段仅补齐缺失名称/市场前缀，不因价格缺失反复触发后台行情请求
+      const needsPrice = inTrading && !pos.isCleared && !pos.currentPrice;
       if (needsName || needsPrefix || needsPrice) {
-        symbolsToHeal.add(formatFullStockCode(shortCode, pos.stockId || pos.stockCode));
-      }
-    }
-
-    const allTradeLists = [jnCache.trades || [], jnCache.recentTrades || []];
-    for (const list of allTradeLists) {
-      for (const t of list) {
-        const shortCode = normalizeStockCode(t.stockId || t.stockCode);
-        if (!shortCode) continue;
-        if (!t.stockName || t.stockName === '未知' || !/^(SH|SZ|BJ)\d{6}$/i.test(t.stockCode || '')) {
-          symbolsToHeal.add(formatFullStockCode(shortCode, t.stockId || t.stockCode));
+        const fullCode = formatFullStockCode(shortCode, pos.stockId || pos.stockCode);
+        const lastTry = healAttemptAt.get(fullCode) || 0;
+        if (now - lastTry >= CONFIG.HEAL_RETRY_COOLDOWN_MS) {
+          symbols.add(fullCode);
         }
-      }
-    }
-  }
-
-  if (symbolsToHeal.size === 0) return false;
-
-  const batchRes = await fetchTencentQuotesBatch([...symbolsToHeal]);
-  let mutated = false;
-
-  for (const jinNang of jinNangList) {
-    const jnId = String(jinNang.id);
-    const jnCache = cache[jnId];
-    if (!jnCache) continue;
-
-    for (const pos of (jnCache.positions || [])) {
-      const shortCode = normalizeStockCode(pos.stockId || pos.stockCode);
-      if (!shortCode) continue;
-      const fullCode = formatFullStockCode(shortCode, pos.stockId || pos.stockCode);
-      let quote = batchRes.quotes[fullCode];
-      if (!quote && (!pos.stockName || pos.stockName === '未知')) {
-        quote = await resolveStockFallback(shortCode, fullCode);
-      }
-      const meta = stockInfoCache[shortCode];
-      const nextCode = quote?.code || meta?.code || fullCode;
-      const nextName = (pos.stockName && pos.stockName !== '未知') ? pos.stockName : (quote?.name || meta?.name || '未知');
-
-      if (pos.stockCode !== nextCode) {
-        pos.stockCode = nextCode;
-        mutated = true;
-      }
-      if (pos.stockName !== nextName) {
-        pos.stockName = nextName;
-        mutated = true;
-      }
-      if (!pos.industry && meta?.ind_name) {
-        pos.industry = meta.ind_name;
-        mutated = true;
-      }
-      if (!pos.isCleared && !pos.currentPrice && quote?.currentPrice > 0) {
-        pos.currentPrice = quote.currentPrice;
-        if (!pos.costBasis && parsePercentValue(pos.gainLoss) !== null) {
-          pos.costBasis = calculateCostBasis(quote.currentPrice, pos.gainLoss, {
-            stockCode: nextCode,
-            secType: quote?.secType || meta?.secType,
-            priceHint: quote.currentPrice,
-          });
-          if (pos.costBasis) {
-            await updateCostBasis(jnId, nextCode, pos.costBasis);
-          }
-        }
-        mutated = true;
       }
     }
 
@@ -1372,113 +1695,311 @@ async function healCachedDataIfNeeded(cache, jinNangList) {
       for (const t of list) {
         const shortCode = normalizeStockCode(t.stockId || t.stockCode);
         if (!shortCode) continue;
-        const fullCode = formatFullStockCode(shortCode, t.stockId || t.stockCode);
-        if (!stockInfoCache[shortCode]?.name) {
-          await resolveStockFallback(shortCode, fullCode);
-        }
-        const meta = stockInfoCache[shortCode];
-        const nextCode = meta?.code || fullCode;
-        const nextName = (t.stockName && t.stockName !== '未知') ? t.stockName : (meta?.name || '未知');
-
-        if (t.stockCode !== nextCode) {
-          t.stockCode = nextCode;
-          mutated = true;
-        }
-        if (t.stockName !== nextName) {
-          t.stockName = nextName;
-          mutated = true;
-        }
-        if (!t.industry && meta?.ind_name) {
-          t.industry = meta.ind_name;
-          mutated = true;
+        if (!isUnmaskedValue(t.stockName) || !/^(SH|SZ|BJ)\d{6}$/i.test(t.stockCode || '')) {
+          const fullCode = formatFullStockCode(shortCode, t.stockId || t.stockCode);
+          const lastTry = healAttemptAt.get(fullCode) || 0;
+          if (now - lastTry >= CONFIG.HEAL_RETRY_COOLDOWN_MS) {
+            symbols.add(fullCode);
+          }
         }
       }
     }
   }
 
-  if (mutated) {
-    await persistStockMetaCache();
-    await chrome.storage.local.set({ jinNangCache: cache });
+  return [...symbols];
+}
+
+function scheduleBackgroundHeal(symbols) {
+  if (isHealingInFlight || !symbols || symbols.length === 0) return;
+  isHealingInFlight = true;
+
+  const now = Date.now();
+  if (healAttemptAt.size > CONFIG.MAX_STOCK_META_ENTRIES) {
+    healAttemptAt.clear();
   }
-  return mutated;
+  for (const sym of symbols) {
+    healAttemptAt.set(sym, now);
+  }
+
+  (async () => {
+    try {
+      await ensureStockMetaLoaded();
+      const batchRes = await fetchTencentQuotesBatch(symbols);
+      for (const sym of symbols) {
+        if (!batchRes.quotes[sym]) {
+          const shortCode = normalizeStockCode(sym);
+          if (shortCode && !stockInfoCache[shortCode]?.name) {
+            await resolveStockFallback(shortCode, sym);
+          }
+        }
+      }
+      await persistStockMetaCache();
+
+      let mutated = false;
+      await withStorageLock(async () => {
+        const data = await chrome.storage.local.get(['jinNangList', 'jinNangCache', 'costBasisCache']);
+        const jinNangList = data.jinNangList || [];
+        const cache = data.jinNangCache || {};
+        const costBasisCache = data.costBasisCache || {};
+        let costMutated = false;
+
+        for (const jinNang of jinNangList) {
+          const jnId = String(jinNang.id);
+          const jnCache = cache[jnId];
+          if (!jnCache) continue;
+
+          for (const pos of (jnCache.positions || [])) {
+            const shortCode = normalizeStockCode(pos.stockId || pos.stockCode);
+            if (!shortCode) continue;
+            const fullCode = formatFullStockCode(shortCode, pos.stockId || pos.stockCode);
+            const quote = batchRes.quotes[fullCode];
+            const meta = stockInfoCache[shortCode];
+            const nextCode = quote?.code || meta?.code || fullCode;
+            const nextName = isUnmaskedValue(pos.stockName) ? pos.stockName : (quote?.name || meta?.name || '未知');
+
+            if (pos.stockCode !== nextCode) {
+              pos.stockCode = nextCode;
+              mutated = true;
+            }
+            if (pos.stockName !== nextName) {
+              pos.stockName = nextName;
+              mutated = true;
+            }
+            if (!pos.industry && meta?.ind_name) {
+              pos.industry = meta.ind_name;
+              mutated = true;
+            }
+            if (!pos.isCleared && !pos.currentPrice && quote?.currentPrice > 0) {
+              pos.currentPrice = quote.currentPrice;
+              if (!pos.costBasis && parsePercentValue(pos.gainLoss) !== null) {
+                pos.costBasis = calculateCostBasis(quote.currentPrice, pos.gainLoss, {
+                  stockCode: nextCode,
+                  secType: quote?.secType || meta?.secType,
+                  priceHint: quote.currentPrice,
+                });
+                if (pos.costBasis) {
+                  if (!costBasisCache[jnId]) costBasisCache[jnId] = {};
+                  costBasisCache[jnId][nextCode] = { costBasis: pos.costBasis, updatedAt: Date.now() };
+                  costMutated = true;
+                }
+              }
+              mutated = true;
+            }
+          }
+
+          for (const list of [jnCache.trades || [], jnCache.recentTrades || []]) {
+            for (const t of list) {
+              const shortCode = normalizeStockCode(t.stockId || t.stockCode);
+              if (!shortCode) continue;
+              const fullCode = formatFullStockCode(shortCode, t.stockId || t.stockCode);
+              const meta = stockInfoCache[shortCode];
+              const nextCode = meta?.code || fullCode;
+              const nextName = isUnmaskedValue(t.stockName) ? t.stockName : (meta?.name || '未知');
+
+              if (t.stockCode !== nextCode) {
+                t.stockCode = nextCode;
+                mutated = true;
+              }
+              if (t.stockName !== nextName) {
+                t.stockName = nextName;
+                mutated = true;
+              }
+              if (!t.industry && meta?.ind_name) {
+                t.industry = meta.ind_name;
+                mutated = true;
+              }
+            }
+          }
+        }
+
+        if (mutated) {
+          const patch = { jinNangCache: cache };
+          if (costMutated) {
+            patch.costBasisCache = costBasisCache;
+          }
+          await chrome.storage.local.set(patch);
+        }
+      });
+
+      if (mutated) {
+        notifyDataUpdated();
+      }
+    } catch (e) {
+      console.error('[Heal] 后台缓存自愈异常:', e);
+    } finally {
+      isHealingInFlight = false;
+    }
+  })();
 }
 
 async function getAllData() {
-  const data = await chrome.storage.local.get(['settings', 'jinNangList', 'jinNangCache', 'serverHealth']);
+  const data = await chrome.storage.local.get([
+    'settings',
+    'theme',
+    'jinNangList',
+    'jinNangCache',
+    'serverHealth',
+    'collapsedJinNangIds',
+  ]);
   const jinNangList = data.jinNangList || [];
   const cache = data.jinNangCache || {};
-  await healCachedDataIfNeeded(cache, jinNangList);
 
+  // 立即返回本地快照保证侧边栏毫秒级首屏渲染；若存在残缺缓存则在后台异步自愈并推送更新
+  const symbolsToHeal = collectSymbolsNeedingHeal(cache, jinNangList);
+  if (symbolsToHeal.length > 0) {
+    scheduleBackgroundHeal(symbolsToHeal);
+  }
+
+  const todayStart = getTodayStartTimestamp();
   const positions = {};
   const todayTrades = {};
   const recentTrades = {};
   const summaries = {};
+  const fetchedAtMap = {};
   
   for (const jinNang of jinNangList) {
     const jnId = String(jinNang.id);
     const jinNangCache = cache[jnId];
     if (jinNangCache) {
-      positions[jnId] = jinNangCache.positions || [];
-      todayTrades[jnId] = jinNangCache.trades || [];
-      recentTrades[jnId] = jinNangCache.recentTrades || [];
+      const allRecent = jinNangCache.recentTrades || [];
+      const sourceForToday = allRecent.length > 0 ? allRecent : (jinNangCache.trades || []);
+      const filteredToday = sourceForToday.filter(t => (t.tradeTime || 0) >= todayStart);
+
+      const rawPositions = jinNangCache.positions || [];
+      positions[jnId] = rawPositions.map(pos => {
+        if (pos.isCleared || (pos.weight || 0) === 0) {
+          return { ...pos, isOpenedToday: false };
+        }
+        const shortCode = normalizeStockCode(pos.stockCode || pos.stockId);
+        const { openTrade } = findCurrentHoldingCycle(shortCode, sourceForToday);
+        const openedAt = openTrade?.tradeTime ?? pos.openedAt ?? null;
+        let nextCostBasis = pos.costBasis;
+        const parsedGain = parsePercentValue(pos.gainLoss);
+        if (
+          !pos.hasExactCostBasis &&
+          pos.currentPrice > 0 &&
+          nextCostBasis > 0 &&
+          parsedGain !== null &&
+          parsedGain !== 0 &&
+          (pos.currentPrice - nextCostBasis) * parsedGain < 0
+        ) {
+          nextCostBasis = calculateCostBasis(pos.currentPrice, pos.gainLoss, {
+            stockCode: pos.stockCode,
+            priceHint: pos.currentPrice,
+          }) ?? nextCostBasis;
+        }
+        return {
+          ...pos,
+          costBasis: nextCostBasis,
+          openedAt,
+          isOpenedToday: Boolean(openedAt && openedAt >= todayStart),
+        };
+      });
+      todayTrades[jnId] = filteredToday;
+      recentTrades[jnId] = allRecent;
       summaries[jnId] = jinNangCache.summary || null;
+      fetchedAtMap[jnId] = jinNangCache.fetchedAt || null;
     }
   }
   
   return {
     settings: data.settings || { enabled: true, pollInterval: 1 },
+    theme: data.theme || CONFIG.DEFAULT_THEME,
     jinNangList,
     positions,
     todayTrades,
     recentTrades,
     summaries,
+    fetchedAtMap,
+    collapsedJinNangIds: Array.isArray(data.collapsedJinNangIds) ? data.collapsedJinNangIds.map(String) : [],
+    tradingStatus: getTradingSessionStatus(),
     serverHealth: data.serverHealth || null,
     refreshing: refreshQueue.currentJinNangId,
     queueLength: refreshQueue.queue.length,
   };
 }
 
+async function updateCollapsedIds(collapsedIds) {
+  if (!Array.isArray(collapsedIds)) return;
+  await withStorageLock(async () => {
+    const data = await chrome.storage.local.get(['jinNangList']);
+    const validIds = new Set((data.jinNangList || []).map(jn => String(jn.id)));
+    const cleaned = [...new Set(collapsedIds.map(String))].filter(id => validIds.has(id));
+    await chrome.storage.local.set({ collapsedJinNangIds: cleaned });
+  });
+}
+
 async function updateSettings(newSettings) {
+  let intervalChanged = false;
   await withStorageLock(async () => {
     const data = await chrome.storage.local.get(['settings']);
-    const settings = { ...data.settings, ...newSettings };
+    const prev = data.settings || { enabled: true, pollInterval: CONFIG.DEFAULT_POLL_INTERVAL };
+    const settings = { ...prev, ...newSettings };
+    intervalChanged = newSettings?.pollInterval !== undefined && settings.pollInterval !== prev.pollInterval;
     await chrome.storage.local.set({ settings });
   });
-  if (newSettings?.pollInterval !== undefined) await setupAlarm();
+  if (intervalChanged || newSettings?.pollInterval !== undefined) {
+    await setupAlarm();
+  }
 }
 
 async function addJinNang(jinNangId) {
   const normalizedId = String(jinNangId ?? '').trim();
-  if (!/^\d+$/.test(normalizedId)) return { success: false, error: '无效的锦囊ID' };
+  if (!/^\d+$/.test(normalizedId)) {
+    return { success: false, error: '无效的锦囊ID' };
+  }
 
-  const res = await withStorageLock(async () => {
+  const result = await withStorageLock(async () => {
     const data = await chrome.storage.local.get(['jinNangList']);
-    const list = data.jinNangList || [];
-    if (list.some(jn => String(jn.id) === normalizedId)) return { success: false, error: '该锦囊已在监控列表中' };
+    const list = deduplicateJinNangList(data.jinNangList || []);
+    if (list.some(jn => String(jn.id) === normalizedId)) {
+      return { success: false, error: '该锦囊已在监控列表中' };
+    }
     list.push({ id: normalizedId, name: '锦囊 ' + normalizedId });
     await chrome.storage.local.set({ jinNangList: list });
     return { success: true };
   });
 
-  if (!res.success) return res;
+  if (!result.success) return result;
+
+  // 立即通知UI更新（显示新卡片）；仅在交易时段自动拉取，或由用户手动添加时允许初始化抓取一次？
+  // 遵循“周末不要刷新，非交易时间不要刷新”：调用不带 force 的入队，非交易时段不自动弹后台 Tab
   notifyDataUpdated();
-  addToRefreshQueue(normalizedId);
+  addToRefreshQueue(normalizedId, { force: false });
+
   return { success: true };
 }
 
 async function removeJinNang(jinNangId) {
   const normalizedId = String(jinNangId ?? '').trim();
   if (!normalizedId) return;
+
+  // 同步清理排队中的待刷新任务
   refreshQueue.queue = refreshQueue.queue.filter(id => String(id) !== normalizedId);
+  refreshQueue.forcedIds.delete(normalizedId);
 
   await withStorageLock(async () => {
-    const data = await chrome.storage.local.get(['jinNangList', 'jinNangCache', 'costBasisCache']);
+    const data = await chrome.storage.local.get([
+      'jinNangList',
+      'jinNangCache',
+      'costBasisCache',
+      'collapsedJinNangIds',
+    ]);
     const list = (data.jinNangList || []).filter(jn => String(jn.id) !== normalizedId);
     const cache = data.jinNangCache || {};
     const costBasisCache = data.costBasisCache || {};
     delete cache[normalizedId];
     delete costBasisCache[normalizedId];
-    await chrome.storage.local.set({ jinNangList: list, jinNangCache: cache, costBasisCache });
+
+    const patch = {
+      jinNangList: list,
+      jinNangCache: cache,
+      costBasisCache,
+    };
+    if (Array.isArray(data.collapsedJinNangIds)) {
+      patch.collapsedJinNangIds = data.collapsedJinNangIds.filter(id => String(id) !== normalizedId);
+    }
+    await chrome.storage.local.set(patch);
   });
 
   notifyDataUpdated();
@@ -1534,12 +2055,8 @@ function formatFullStockCode(stockCode, stockId = null, market = null) {
 }
 
 function getTodayStartTimestamp(nowMs = Date.now()) {
+  // 按北京时间 (UTC+8) 计算当日 00:00:00 时间戳
   const beijingOffsetMs = 8 * 3600 * 1000;
   const beijingDayStart = Math.floor((nowMs + beijingOffsetMs) / 86400000) * 86400000;
   return beijingDayStart - beijingOffsetMs;
-}
-
-function formatTime(date) {
-  if (!(date instanceof Date) || isNaN(date)) return '--:--';
-  return date.toLocaleTimeString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
