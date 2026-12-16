@@ -25,7 +25,21 @@ const CONFIG = {
 const ALARM_NAME = 'youkantou-poll';
 const stockInfoCache = {};
 let stockMetaLoaded = false;
+let stockMetaLoadPromise = null;
 let lastQuoteWarning = null;
+
+// ============================================
+// 全局存储互斥锁 - 杜绝并发 Read-Modify-Write 覆盖与脏写
+// ============================================
+
+let storageLockChain = Promise.resolve();
+function withStorageLock(task) {
+  const next = storageLockChain.then(() => task());
+  storageLockChain = next.catch((err) => {
+    console.error('[StorageLock] 事务执行异常:', err);
+  });
+  return next;
+}
 
 // ============================================
 // 防抖通知 - 聚合多次数据更新只发一次通知
@@ -155,7 +169,7 @@ async function refreshSingleJinNang(jinNangId, jinNangName) {
     
     await addTabToGroup(tab.id, jinNangName);
     await waitForTabLoad(tab.id);
-    await waitForData(jinNangId);
+    await waitForData(jinNangId, tab.id);
     
     console.log('[Refresh] 锦囊刷新完成:', jinNangId);
     
@@ -171,44 +185,99 @@ async function refreshSingleJinNang(jinNangId, jinNangName) {
 
 function waitForTabLoad(tabId) {
   return new Promise((resolve) => {
-    const timeout = setTimeout(() => {
-      chrome.tabs.onUpdated.removeListener(listener);
+    let settled = false;
+    let settleTimer = null;
+
+    const cleanup = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      if (settleTimer) clearTimeout(settleTimer);
+      chrome.tabs.onUpdated.removeListener(onUpdated);
+      if (chrome.tabs.onRemoved) {
+        chrome.tabs.onRemoved.removeListener(onRemoved);
+      }
       resolve();
-    }, CONFIG.PAGE_LOAD_TIMEOUT);
-    
-    const listener = (updatedTabId, changeInfo) => {
+    };
+
+    const timeout = setTimeout(cleanup, CONFIG.PAGE_LOAD_TIMEOUT);
+
+    const onUpdated = (updatedTabId, changeInfo) => {
       if (updatedTabId === tabId && changeInfo.status === 'complete') {
-        clearTimeout(timeout);
-        chrome.tabs.onUpdated.removeListener(listener);
-        setTimeout(resolve, 1000);
+        if (!settleTimer) {
+          settleTimer = setTimeout(cleanup, 800);
+        }
       }
     };
-    
-    chrome.tabs.onUpdated.addListener(listener);
+
+    const onRemoved = (removedTabId) => {
+      if (removedTabId === tabId) cleanup();
+    };
+
+    chrome.tabs.onUpdated.addListener(onUpdated);
+    if (chrome.tabs.onRemoved) {
+      chrome.tabs.onRemoved.addListener(onRemoved);
+    }
+
+    chrome.tabs.get(tabId).then((tabInfo) => {
+      if (tabInfo?.status === 'complete' && !settleTimer) {
+        settleTimer = setTimeout(cleanup, 800);
+      }
+    }).catch(() => cleanup());
   });
 }
 
-function waitForData(jinNangId) {
+function waitForData(jinNangId, tabId = null) {
   return new Promise((resolve) => {
     const startTime = Date.now();
-    const timeout = setTimeout(resolve, CONFIG.DATA_WAIT_TIMEOUT);
-    
+    const jnKey = String(jinNangId);
+    let finished = false;
+
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timeout);
+      clearInterval(interval);
+      if (tabId !== null && chrome.tabs.onRemoved) {
+        chrome.tabs.onRemoved.removeListener(onRemoved);
+      }
+      resolve();
+    };
+
+    const onRemoved = (removedTabId) => {
+      if (removedTabId === tabId) finish();
+    };
+
+    if (tabId !== null && chrome.tabs.onRemoved) {
+      chrome.tabs.onRemoved.addListener(onRemoved);
+    }
+
+    const timeout = setTimeout(finish, CONFIG.DATA_WAIT_TIMEOUT);
+
     const checkData = async () => {
       const data = await chrome.storage.local.get(['jinNangCache']);
-      const cache = data.jinNangCache || {};
-      if (cache[jinNangId] && cache[jinNangId].fetchedAt > startTime) {
-        clearTimeout(timeout);
-        resolve();
+      const entry = data.jinNangCache?.[jnKey];
+      if (!entry || !(entry.fetchedAt > startTime)) return false;
+
+      const arrivedTimes = [
+        entry.positionsFetchedAt,
+        entry.tradesFetchedAt,
+        entry.summaryFetchedAt,
+      ].filter(ts => ts > startTime);
+
+      const hasAllThree = arrivedTimes.length === 3;
+      const firstArrivedAt = arrivedTimes.length > 0 ? Math.min(...arrivedTimes) : Infinity;
+
+      if (hasAllThree || Date.now() - firstArrivedAt >= 2500) {
+        finish();
         return true;
       }
       return false;
     };
-    
-    const interval = setInterval(async () => {
-      if (await checkData()) clearInterval(interval);
-    }, 1000);
-    
-    setTimeout(() => clearInterval(interval), CONFIG.DATA_WAIT_TIMEOUT);
+
+    const interval = setInterval(() => {
+      checkData().catch(() => {});
+    }, 400);
   });
 }
 
@@ -455,15 +524,47 @@ function parseSummary(data) {
 }
 
 function isUnmaskedValue(val) {
-  return typeof val === 'string' && val.trim() !== '' && !val.includes('*');
+  if (typeof val !== 'string') return false;
+  const trimmed = val.trim();
+  if (!trimmed || trimmed === '未知') return false;
+  if (/^\*+$/.test(trimmed) || /\*{2,}/.test(trimmed)) return false;
+  return true;
 }
 
-async function parseRepoList(data, jinNangId) {
-  if (!data || !data.detail || !data.detail.items) return [];
+function parsePercentValue(val) {
+  if (val === null || val === undefined) return null;
+  const raw = String(val).trim();
+  if (!raw || /^\*+$/.test(raw) || /\*{2,}/.test(raw)) return null;
+  const cleaned = raw.replace('%', '').trim();
+  if (!cleaned) return null;
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : null;
+}
+
+function isThreeDecimalSecurity(stockCode, secType = '', priceHint = null) {
+  const upperType = String(secType || '').toUpperCase();
+  if (upperType === 'ETF' || upperType === 'JJ' || upperType === 'LOF' || upperType === 'REITS') {
+    return true;
+  }
+  const shortCode = normalizeStockCode(stockCode);
+  const prefix = inferMarketPrefix(shortCode, stockCode);
+  if (prefix === 'SH' && /^(50|51|52|56|58)/.test(shortCode)) return true;
+  if (prefix === 'SZ' && /^(15|16|18)/.test(shortCode)) return true;
+  if (priceHint !== null && priceHint !== undefined) {
+    const dec = (String(priceHint).trim().split('.')[1] || '').replace(/0+$/, '');
+    if (dec.length >= 3) return true;
+  }
+  return false;
+}
+
+async function parseRepoList(data) {
+  if (!data || !data.detail || !data.detail.items) {
+    return { positions: [], costUpdates: {}, hadQuoteFailure: false };
+  }
   await ensureStockMetaLoaded();
 
   const positions = [];
-  const jnId = String(jinNangId);
+  const costUpdates = {};
   const items = data.detail.items;
 
   // 先缓存有看投返回的明文行业/名称，并批量拉取实时行情
@@ -510,16 +611,23 @@ async function parseRepoList(data, jinNangId) {
     }
 
     const totalGainLossYuan = (item.totalGailLoss || 0) / 10000;
-    const isCleared = item.secuScale === 0;
-    const gainLossScale = item.gainLossScale || '0%';
+    const secuScale = Number(item.secuScale) || 0;
+    const isCleared = secuScale === 0;
+    const rawGainLoss = typeof item.gainLossScale === 'string' ? item.gainLossScale.trim() : '';
+    const parsedGainLoss = parsePercentValue(rawGainLoss);
+    const gainLossScale = parsedGainLoss !== null ? rawGainLoss : (rawGainLoss || '0%');
 
     let costBasis = null;
     let currentPrice = null;
+    let hasExactCostBasis = false;
 
-    if (!isCleared && gainLossScale !== '0' && gainLossScale !== '0%') {
-      // 优先使用有看投明文现价，否则使用刚获取的实时行情价
-      if (isUnmaskedValue(item.newPriceStr) && parseFloat(item.newPriceStr) > 0) {
-        currentPrice = parseFloat(item.newPriceStr);
+    if (!isCleared) {
+      const yktPrice = (isUnmaskedValue(item.newPriceStr) && parseFloat(item.newPriceStr) > 0)
+        ? parseFloat(item.newPriceStr)
+        : null;
+
+      if (yktPrice) {
+        currentPrice = yktPrice;
       } else if (quote?.currentPrice > 0) {
         currentPrice = quote.currentPrice;
       } else {
@@ -528,20 +636,21 @@ async function parseRepoList(data, jinNangId) {
 
       if (isUnmaskedValue(item.dilucostPriceStr) && parseFloat(item.dilucostPriceStr) > 0) {
         costBasis = parseFloat(item.dilucostPriceStr);
-      } else if (currentPrice) {
-        costBasis = calculateCostBasis(currentPrice, gainLossScale);
+        hasExactCostBasis = true;
+      } else if (parsedGainLoss !== null && (yktPrice || currentPrice)) {
+        const refPrice = yktPrice || currentPrice;
+        costBasis = calculateCostBasis(refPrice, rawGainLoss, {
+          stockCode: finalStockCode,
+          secType: quote?.secType || cachedInfo?.secType,
+          priceHint: yktPrice ? item.newPriceStr : currentPrice,
+        });
       }
 
       if (costBasis) {
-        await updateCostBasis(jnId, finalStockCode, costBasis);
-        console.log(`[CostBasis] ${finalStockCode}: 现价${currentPrice}, 收益率${gainLossScale}, 成本价${costBasis}`);
+        costUpdates[finalStockCode] = { costBasis, updatedAt: Date.now() };
       } else if (!currentPrice) {
         hadQuoteFailure = true;
       }
-    } else if (isCleared) {
-      // 已清仓：从缓存获取成本价（兼容旧版无前缀key）
-      costBasis = (await getCostBasis(jnId, finalStockCode)) || (await getCostBasis(jnId, shortCode));
-      console.log(`[CostBasis] ${finalStockCode} 已清仓, 缓存成本价: ${costBasis}`);
     }
 
     positions.push({
@@ -549,19 +658,18 @@ async function parseRepoList(data, jinNangId) {
       stockCode: finalStockCode,
       stockName: stockName,
       industry: industry,
-      weight: (item.secuScale || 0) / 100,
+      weight: secuScale / 100,
       gainLoss: gainLossScale,
       totalGainLoss: totalGainLossYuan,
       currentPrice: currentPrice,
       costBasis: costBasis,
+      hasExactCostBasis: hasExactCostBasis,
       isCleared: isCleared,
     });
   }
 
   await persistStockMetaCache();
-  lastQuoteWarning = hadQuoteFailure ? '部分股票行情获取失败，请检查网络连接' : null;
-
-  return positions;
+  return { positions, costUpdates, hadQuoteFailure };
 }
 
 async function parseTradePage(data, jinNangId) {
@@ -673,18 +781,25 @@ async function parseTradePage(data, jinNangId) {
 
 async function ensureStockMetaLoaded() {
   if (stockMetaLoaded) return;
-  try {
-    const data = await chrome.storage.local.get(['stockMetaCache']);
-    const saved = data.stockMetaCache || {};
-    for (const [key, val] of Object.entries(saved)) {
-      if (val && val.name) {
-        stockInfoCache[key] = { ...val, ...stockInfoCache[key] };
+  if (!stockMetaLoadPromise) {
+    stockMetaLoadPromise = (async () => {
+      try {
+        const data = await chrome.storage.local.get(['stockMetaCache']);
+        const saved = data.stockMetaCache || {};
+        for (const [key, val] of Object.entries(saved)) {
+          if (val && isUnmaskedValue(val.name)) {
+            stockInfoCache[key] = { ...val, ...stockInfoCache[key] };
+          }
+        }
+        stockMetaLoaded = true;
+      } catch (e) {
+        console.error('[StockMeta] 加载缓存失败:', e);
+      } finally {
+        stockMetaLoadPromise = null;
       }
-    }
-    stockMetaLoaded = true;
-  } catch (e) {
-    console.error('[StockMeta] 加载缓存失败:', e);
+    })();
   }
+  await stockMetaLoadPromise;
 }
 
 async function persistStockMetaCache() {
@@ -740,6 +855,7 @@ function parseTencentQuoteText(text) {
       code: fullCode,
       name,
       ind_name: prev.ind_name || '',
+      secType: secType || prev.secType || '',
     };
   }
   return quotes;
@@ -890,16 +1006,23 @@ async function fetchStockPrice(stockCode) {
 // ============================================
 
 // 根据当前价格和收益率反算成本价
-function calculateCostBasis(currentPrice, gainLossPercent) {
-  if (!currentPrice || !gainLossPercent) return null;
-  const percentStr = String(gainLossPercent).replace('%', '');
-  const percent = parseFloat(percentStr);
-  if (isNaN(percent)) return null;
-  // 成本价 = 当前价格 / (1 + 收益率)，ETF等3位小数标的自适配精度
-  const costBasis = currentPrice / (1 + percent / 100);
-  const decimalPart = String(currentPrice).split('.')[1] || '';
-  const factor = decimalPart.length >= 3 || currentPrice < 5 ? 1000 : 100;
-  return Math.round(costBasis * factor) / factor;
+function calculateCostBasis(currentPrice, gainLossPercent, options = {}) {
+  const price = typeof currentPrice === 'number' ? currentPrice : parseFloat(currentPrice);
+  if (!Number.isFinite(price) || price <= 0) return null;
+  const percent = parsePercentValue(gainLossPercent);
+  if (percent === null || percent <= -100) return null;
+
+  // 成本价 = 当前价格 / (1 + 收益率)，场内基金(ETF/LOF/REITs)使用3位小数，普通A股使用2位小数
+  const rawCost = price / (1 + percent / 100);
+  if (!Number.isFinite(rawCost) || rawCost <= 0) return null;
+
+  const useThreeDecimals = isThreeDecimalSecurity(
+    options.stockCode,
+    options.secType,
+    options.priceHint ?? currentPrice
+  );
+  const factor = useThreeDecimals ? 1000 : 100;
+  return Math.round(rawCost * factor) / factor;
 }
 
 // 根据成本价和卖出价格计算收益率
@@ -987,7 +1110,7 @@ chrome.notifications.onClicked.addListener(async (notificationId) => {
 
 async function updateServerHealth({ ok, message }) {
   const serverHealth = { ok: Boolean(ok), message: message || '', updatedAt: Date.now() };
-  await chrome.storage.local.set({ serverHealth });
+  await withStorageLock(() => chrome.storage.local.set({ serverHealth }));
   chrome.runtime.sendMessage({ type: 'SERVER_HEALTH_UPDATED', serverHealth }).catch(() => {});
 }
 
@@ -1030,10 +1153,11 @@ async function handleMessage(message, sender, sendResponse) {
         sendResponse({ success: true });
         break;
       case 'CONTENT_SCRIPT_READY':
-        console.log('Content Script 就绪');
+        sendResponse({ success: true });
         break;
       case 'API_DATA_INTERCEPTED':
-        await handleInterceptedData(message.dataType, message.jinNangId, message.data);
+        await enqueueInterceptedData(message.dataType, message.jinNangId, message.data);
+        sendResponse({ success: true });
         break;
       case 'UPDATE_TAB_GROUP_COLOR':
         CONFIG.TAB_GROUP_COLOR = message.color || 'purple';
@@ -1048,83 +1172,119 @@ async function handleMessage(message, sender, sendResponse) {
   }
 }
 
+// 串行化拦截响应并在落盘阶段使用全局存储互斥锁，防止并发覆盖或已删除锦囊复活
+let interceptChain = Promise.resolve();
+function enqueueInterceptedData(dataType, jinNangId, data) {
+  interceptChain = interceptChain
+    .then(() => handleInterceptedData(dataType, jinNangId, data))
+    .catch((error) => console.error('[Intercept] 处理拦截数据失败:', error));
+  return interceptChain;
+}
+
 async function handleInterceptedData(dataType, jinNangId, data) {
   if (!jinNangId || !data) return;
-  
-  const jnId = String(jinNangId);
-  console.log('收到拦截数据:', dataType, jnId);
-  
-  const storageData = await chrome.storage.local.get(['jinNangList', 'jinNangCache']);
-  const jinNangList = storageData.jinNangList || [];
-  const cache = storageData.jinNangCache || {};
-  
-  const jinNang = jinNangList.find(jn => String(jn.id) === jnId);
-  if (!jinNang) {
-    console.log('锦囊不在监控列表中:', jnId);
+  const jnId = String(jinNangId).trim();
+  if (!jnId) return;
+
+  const precheck = await chrome.storage.local.get(['jinNangList']);
+  if (!(precheck.jinNangList || []).some(jn => String(jn.id) === jnId)) {
     return;
   }
-  
-  if (!cache[jnId]) {
-    cache[jnId] = { positions: [], trades: [], recentTrades: [], fetchedAt: Date.now(), lastCheckTime: Date.now() };
-    console.log('[通知] 新锦囊初始化 lastCheckTime:', jnId, new Date().toLocaleString());
-  }
-  
+
+  let parsedRepo = null;
+  let parsedTrades = null;
+  let parsedSummary = null;
+
   if (dataType === 'RepoList') {
-    const positions = await parseRepoList(data, jnId);
-    cache[jnId].positions = positions;
-    cache[jnId].fetchedAt = Date.now();
-    console.log('更新持仓数据:', jnId, positions.length, '只');
+    parsedRepo = await parseRepoList(data);
+    lastQuoteWarning = parsedRepo.hadQuoteFailure ? '部分股票行情获取失败，请检查网络连接' : null;
   } else if (dataType === 'TradePage') {
-    const tradesData = await parseTradePage(data, jnId);
-    cache[jnId].trades = tradesData.trades;
-    cache[jnId].recentTrades = tradesData.recentTrades || [];
-    cache[jnId].fetchedAt = Date.now();
-    console.log('更新交易数据:', jnId, tradesData.trades.length, '笔今日,', tradesData.recentTrades?.length || 0, '笔近30天');
-    
-    if (tradesData.name && tradesData.name !== jinNang.name) {
-      jinNang.name = tradesData.name;
-      await chrome.storage.local.set({ jinNangList });
-    }
-    
-    // 使用该锦囊独立的 lastCheckTime
-    const jnLastCheckTime = cache[jnId].lastCheckTime || 0;
-    console.log('[通知] 锦囊', jnId, '(' + jinNang.name + ') 检查新交易');
-    console.log('[通知] lastCheckTime:', jnLastCheckTime, '(' + new Date(jnLastCheckTime).toLocaleString() + ')');
-    console.log('[通知] 今日交易数:', tradesData.trades.length);
-    
-    if (tradesData.trades.length > 0) {
-      console.log('[通知] 今日交易详情:');
-      tradesData.trades.forEach((t, i) => {
-        console.log(`  [${i + 1}] ${t.tradeType} ${t.stockName} ¥${t.price} @ ${new Date(t.tradeTime).toLocaleString()} (tradeTime: ${t.tradeTime})`);
-      });
-    }
-    
-    const newTrades = tradesData.trades.filter(t => t.tradeTime > jnLastCheckTime);
-    console.log('[通知] 新交易数（tradeTime > lastCheckTime）:', newTrades.length);
-    
-    for (const trade of newTrades) {
-      console.log('[通知] 准备发送通知:', trade.id, trade.tradeType, trade.stockName);
-      await sendTradeNotification(trade, jinNang);
-    }
-    
-    // 更新该锦囊的 lastCheckTime
-    cache[jnId].lastCheckTime = Date.now();
-    console.log('[通知] 更新锦囊', jnId, 'lastCheckTime:', new Date().toLocaleString());
+    parsedTrades = await parseTradePage(data, jnId);
   } else if (dataType === 'Summary') {
-    const summary = parseSummary(data);
-    cache[jnId].summary = summary;
-    cache[jnId].fetchedAt = Date.now();
-    console.log('更新账户概览:', jnId, summary);
+    parsedSummary = parseSummary(data);
+  } else {
+    return;
   }
-  
-  await chrome.storage.local.set({ jinNangCache: cache });
+
+  const pendingNotifications = [];
+  let committed = false;
+
+  await withStorageLock(async () => {
+    const storageData = await chrome.storage.local.get(['jinNangList', 'jinNangCache', 'costBasisCache']);
+    const jinNangList = storageData.jinNangList || [];
+    const jinNang = jinNangList.find(jn => String(jn.id) === jnId);
+    if (!jinNang) return;
+
+    const cache = storageData.jinNangCache || {};
+    const costBasisCache = storageData.costBasisCache || {};
+    if (!costBasisCache[jnId]) costBasisCache[jnId] = {};
+
+    if (!cache[jnId]) {
+      cache[jnId] = { positions: [], trades: [], recentTrades: [], fetchedAt: Date.now(), lastCheckTime: Date.now() };
+    }
+
+    const entry = cache[jnId];
+    const now = Date.now();
+    const patch = { jinNangCache: cache };
+    let costMutated = false;
+
+    if (parsedRepo) {
+      for (const [code, val] of Object.entries(parsedRepo.costUpdates)) {
+        costBasisCache[jnId][code] = val;
+        costMutated = true;
+      }
+      entry.positions = parsedRepo.positions.map((pos) => {
+        if (pos.costBasis) return pos;
+        const shortCode = normalizeStockCode(pos.stockCode || pos.stockId);
+        const fallbackCost = costBasisCache[jnId]?.[pos.stockCode]?.costBasis
+          || costBasisCache[jnId]?.[shortCode]?.costBasis
+          || null;
+        return fallbackCost ? { ...pos, costBasis: fallbackCost } : pos;
+      });
+      entry.fetchedAt = now;
+      entry.positionsFetchedAt = now;
+    } else if (parsedTrades) {
+      entry.trades = parsedTrades.trades;
+      entry.recentTrades = parsedTrades.recentTrades || [];
+      entry.fetchedAt = now;
+      entry.tradesFetchedAt = now;
+
+      if (parsedTrades.name && parsedTrades.name !== jinNang.name) {
+        jinNang.name = parsedTrades.name;
+        patch.jinNangList = jinNangList;
+      }
+
+      const jnLastCheckTime = entry.lastCheckTime || 0;
+      for (const trade of parsedTrades.trades.filter(t => t.tradeTime > jnLastCheckTime)) {
+        pendingNotifications.push({ trade, jinNang: { ...jinNang } });
+      }
+      entry.lastCheckTime = now;
+    } else if (parsedSummary) {
+      entry.summary = parsedSummary;
+      entry.fetchedAt = now;
+      entry.summaryFetchedAt = now;
+    }
+
+    if (costMutated) {
+      patch.costBasisCache = costBasisCache;
+    }
+    await chrome.storage.local.set(patch);
+    committed = true;
+  });
+
+  if (!committed) return;
+
+  for (const item of pendingNotifications) {
+    await sendTradeNotification(item.trade, item.jinNang);
+  }
+
   if (lastQuoteWarning) {
     await updateServerHealth({ ok: false, message: lastQuoteWarning });
   } else {
     await updateServerHealth({ ok: true });
   }
-  
-  notifyDataUpdated();  // 使用防抖通知
+
+  notifyDataUpdated();
 }
 
 async function healCachedDataIfNeeded(cache, jinNangList) {
@@ -1138,9 +1298,9 @@ async function healCachedDataIfNeeded(cache, jinNangList) {
     for (const pos of (jnCache.positions || [])) {
       const shortCode = normalizeStockCode(pos.stockId || pos.stockCode);
       if (!shortCode) continue;
-      const needsName = !pos.stockName || pos.stockName === '未知';
+      const needsName = !isUnmaskedValue(pos.stockName);
       const needsPrefix = !/^(SH|SZ|BJ)\d{6}$/i.test(pos.stockCode || '');
-      const needsPrice = !pos.isCleared && !pos.currentPrice && pos.gainLoss && pos.gainLoss !== '0' && pos.gainLoss !== '0%';
+      const needsPrice = !pos.isCleared && !pos.currentPrice;
       if (needsName || needsPrefix || needsPrice) {
         symbolsToHeal.add(formatFullStockCode(shortCode, pos.stockId || pos.stockCode));
       }
@@ -1192,11 +1352,17 @@ async function healCachedDataIfNeeded(cache, jinNangList) {
         pos.industry = meta.ind_name;
         mutated = true;
       }
-      if (!pos.isCleared && !pos.currentPrice && quote?.currentPrice > 0 && pos.gainLoss && pos.gainLoss !== '0' && pos.gainLoss !== '0%') {
+      if (!pos.isCleared && !pos.currentPrice && quote?.currentPrice > 0) {
         pos.currentPrice = quote.currentPrice;
-        pos.costBasis = calculateCostBasis(quote.currentPrice, pos.gainLoss);
-        if (pos.costBasis) {
-          await updateCostBasis(jnId, nextCode, pos.costBasis);
+        if (!pos.costBasis && parsePercentValue(pos.gainLoss) !== null) {
+          pos.costBasis = calculateCostBasis(quote.currentPrice, pos.gainLoss, {
+            stockCode: nextCode,
+            secType: quote?.secType || meta?.secType,
+            priceHint: quote.currentPrice,
+          });
+          if (pos.costBasis) {
+            await updateCostBasis(jnId, nextCode, pos.costBasis);
+          }
         }
         mutated = true;
       }
@@ -1273,36 +1439,48 @@ async function getAllData() {
 }
 
 async function updateSettings(newSettings) {
-  const data = await chrome.storage.local.get(['settings']);
-  const settings = { ...data.settings, ...newSettings };
-  await chrome.storage.local.set({ settings });
-  if (newSettings.pollInterval !== undefined) await setupAlarm();
+  await withStorageLock(async () => {
+    const data = await chrome.storage.local.get(['settings']);
+    const settings = { ...data.settings, ...newSettings };
+    await chrome.storage.local.set({ settings });
+  });
+  if (newSettings?.pollInterval !== undefined) await setupAlarm();
 }
 
 async function addJinNang(jinNangId) {
-  const data = await chrome.storage.local.get(['jinNangList']);
-  const list = data.jinNangList || [];
-  if (list.some(jn => jn.id === jinNangId)) return { success: false, error: '该锦囊已在监控列表中' };
-  list.push({ id: jinNangId, name: '锦囊 ' + jinNangId });
-  await chrome.storage.local.set({ jinNangList: list });
-  
-  // 立即通知UI更新（显示新卡片）
+  const normalizedId = String(jinNangId ?? '').trim();
+  if (!/^\d+$/.test(normalizedId)) return { success: false, error: '无效的锦囊ID' };
+
+  const res = await withStorageLock(async () => {
+    const data = await chrome.storage.local.get(['jinNangList']);
+    const list = data.jinNangList || [];
+    if (list.some(jn => String(jn.id) === normalizedId)) return { success: false, error: '该锦囊已在监控列表中' };
+    list.push({ id: normalizedId, name: '锦囊 ' + normalizedId });
+    await chrome.storage.local.set({ jinNangList: list });
+    return { success: true };
+  });
+
+  if (!res.success) return res;
   notifyDataUpdated();
-  
-  // 自动刷新新添加的锦囊
-  addToRefreshQueue(jinNangId);
-  
+  addToRefreshQueue(normalizedId);
   return { success: true };
 }
 
 async function removeJinNang(jinNangId) {
-  const data = await chrome.storage.local.get(['jinNangList', 'jinNangCache']);
-  const list = (data.jinNangList || []).filter(jn => jn.id !== jinNangId);
-  const cache = data.jinNangCache || {};
-  delete cache[jinNangId];
-  await chrome.storage.local.set({ jinNangList: list, jinNangCache: cache });
-  
-  // 通知UI更新
+  const normalizedId = String(jinNangId ?? '').trim();
+  if (!normalizedId) return;
+  refreshQueue.queue = refreshQueue.queue.filter(id => String(id) !== normalizedId);
+
+  await withStorageLock(async () => {
+    const data = await chrome.storage.local.get(['jinNangList', 'jinNangCache', 'costBasisCache']);
+    const list = (data.jinNangList || []).filter(jn => String(jn.id) !== normalizedId);
+    const cache = data.jinNangCache || {};
+    const costBasisCache = data.costBasisCache || {};
+    delete cache[normalizedId];
+    delete costBasisCache[normalizedId];
+    await chrome.storage.local.set({ jinNangList: list, jinNangCache: cache, costBasisCache });
+  });
+
   notifyDataUpdated();
 }
 
@@ -1355,10 +1533,10 @@ function formatFullStockCode(stockCode, stockId = null, market = null) {
   return inferMarketPrefix(code, stockId, market) + code;
 }
 
-function getTodayStartTimestamp() {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  return today.getTime();
+function getTodayStartTimestamp(nowMs = Date.now()) {
+  const beijingOffsetMs = 8 * 3600 * 1000;
+  const beijingDayStart = Math.floor((nowMs + beijingOffsetMs) / 86400000) * 86400000;
+  return beijingDayStart - beijingOffsetMs;
 }
 
 function formatTime(date) {
