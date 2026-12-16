@@ -1,82 +1,59 @@
 /* ============================================
-   有看投锦囊监控 - 自定义样式
+   有看投锦囊监控 - 侧边栏样式
    ============================================ */
 
-/* ============================================
-   主题色变量 - 默认紫色
-   ============================================ */
 :root {
-  /* 主色调 */
-  --theme-primary: #7c3aed;
-  --theme-primary-light: #c4b5fd;
-  --theme-primary-dark: #6d28d9;
-  
-  /* 背景渐变 */
-  --theme-bg-start: #f5f3ff;
-  --theme-bg-end: #ede9fe;
-  
-  /* 边框 */
-  --theme-border: #c4b5fd;
-  
-  /* 文字 */
-  --theme-text: #7c3aed;
-  --theme-text-light: #8b5cf6;
-  
-  /* 按钮背景 */
-  --theme-btn-bg: rgba(139, 92, 246, 0.12);
-  --theme-btn-hover: rgba(139, 92, 246, 0.2);
-  
-  /* 刷新状态 - 橙色 */
-  --refresh-primary: #f97316;
-  --refresh-bg-start: #fff7ed;
-  --refresh-bg-end: #ffedd5;
-  --refresh-border: #fed7aa;
-  --refresh-text: #ea580c;
+  --theme-primary: #1a73e8;
+  --theme-primary-light: #93c5fd;
+  --theme-primary-dark: #1557b0;
+  --theme-bg-start: #f0f6ff;
+  --theme-bg-end: #e3eeff;
+  --theme-border: #bfdbfe;
+  --theme-text: #1a73e8;
+  --theme-text-light: #3b82f6;
+  --theme-btn-bg: rgba(26, 115, 232, 0.1);
+  --theme-btn-hover: rgba(26, 115, 232, 0.16);
 }
 
-/* 蓝色主题 */
 [data-theme="blue"] {
   --theme-primary: #1a73e8;
-  --theme-primary-light: #a8c7fa;
+  --theme-primary-light: #93c5fd;
   --theme-primary-dark: #1557b0;
-  --theme-bg-start: #e8f0fe;
-  --theme-bg-end: #d2e3fc;
-  --theme-border: #a8c7fa;
+  --theme-bg-start: #f0f6ff;
+  --theme-bg-end: #e3eeff;
+  --theme-border: #bfdbfe;
   --theme-text: #1a73e8;
-  --theme-text-light: #4285f4;
-  --theme-btn-bg: rgba(66, 133, 244, 0.12);
-  --theme-btn-hover: rgba(66, 133, 244, 0.2);
+  --theme-text-light: #3b82f6;
+  --theme-btn-bg: rgba(26, 115, 232, 0.1);
+  --theme-btn-hover: rgba(26, 115, 232, 0.16);
 }
 
-/* 紫色主题 */
 [data-theme="purple"] {
   --theme-primary: #7c3aed;
   --theme-primary-light: #c4b5fd;
   --theme-primary-dark: #6d28d9;
   --theme-bg-start: #f5f3ff;
   --theme-bg-end: #ede9fe;
-  --theme-border: #c4b5fd;
+  --theme-border: #ddd6fe;
   --theme-text: #7c3aed;
   --theme-text-light: #8b5cf6;
-  --theme-btn-bg: rgba(139, 92, 246, 0.12);
-  --theme-btn-hover: rgba(139, 92, 246, 0.2);
+  --theme-btn-bg: rgba(124, 58, 237, 0.1);
+  --theme-btn-hover: rgba(124, 58, 237, 0.16);
 }
 
-/* 绿色主题 */
 [data-theme="green"] {
   --theme-primary: #059669;
   --theme-primary-light: #6ee7b7;
   --theme-primary-dark: #047857;
   --theme-bg-start: #ecfdf5;
   --theme-bg-end: #d1fae5;
-  --theme-border: #6ee7b7;
+  --theme-border: #a7f3d0;
   --theme-text: #059669;
   --theme-text-light: #10b981;
-  --theme-btn-bg: rgba(16, 185, 129, 0.12);
-  --theme-btn-hover: rgba(16, 185, 129, 0.2);
+  --theme-btn-bg: rgba(5, 150, 105, 0.1);
+  --theme-btn-hover: rgba(5, 150, 105, 0.16);
 }
 
-/* 橙色主题 */
 [data-theme="orange"] {
   --theme-primary: #ea580c;
   --theme-primary-light: #fdba74;
@@ -86,71 +63,37 @@
   --theme-border: #fed7aa;
   --theme-text: #ea580c;
   --theme-text-light: #f97316;
-  --theme-btn-bg: rgba(249, 115, 22, 0.12);
-  --theme-btn-hover: rgba(249, 115, 22, 0.2);
+  --theme-btn-bg: rgba(234, 88, 12, 0.1);
+  --theme-btn-hover: rgba(234, 88, 12, 0.16);
 }
 
-/* 青色主题 */
 [data-theme="teal"] {
   --theme-primary: #0891b2;
   --theme-primary-light: #67e8f9;
   --theme-primary-dark: #0e7490;
   --theme-bg-start: #ecfeff;
   --theme-bg-end: #cffafe;
-  --theme-border: #67e8f9;
+  --theme-border: #a5f3fc;
   --theme-text: #0891b2;
   --theme-text-light: #06b6d4;
-  --theme-btn-bg: rgba(6, 182, 212, 0.12);
-  --theme-btn-hover: rgba(6, 182, 212, 0.2);
+  --theme-btn-bg: rgba(8, 145, 178, 0.1);
+  --theme-btn-hover: rgba(8, 145, 178, 0.16);
 }
 
-/* 主题选择器 */
-.ykt-theme-picker {
-  display: flex;
-  align-items: center;
-  gap: 32px;
+/* ============================================
+   基础与滚动条
+   ============================================ */
+
+.ykt-root {
+  background: #f4f6fa;
+  color: #1e293b;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
 
-.ykt-theme-dot {
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  cursor: pointer;
-  border: 2px solid transparent;
-  transition: all 0.15s ease;
-}
-
-.ykt-theme-dot:hover {
-  transform: scale(1.15);
-}
-
-.ykt-theme-dot.active {
-  border-color: #1e293b;
-  box-shadow: 0 0 0 2px white, 0 0 0 4px currentColor;
-}
-
-.ykt-theme-dot[data-theme="purple"] {
-  background: #7c3aed;
-}
-
-.ykt-theme-dot[data-theme="blue"] {
-  background: #1a73e8;
-}
-
-.ykt-theme-dot[data-theme="teal"] {
-  background: #0891b2;
-}
-
-/* 动画 */
 @keyframes fadeIn {
-  from { opacity: 0; transform: translateY(-10px); }
+  from { opacity: 0; transform: translateY(-6px); }
   to { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes highlight {
-  0% { box-shadow: 0 0 0 0 rgba(251, 146, 60, 0.5); }
-  50% { box-shadow: 0 0 0 8px rgba(251, 146, 60, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(251, 146, 60, 0); }
 }
 
 @keyframes spin {
@@ -158,81 +101,85 @@
   to { transform: rotate(360deg); }
 }
 
-@keyframes pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.5; }
-}
-
 @keyframes shimmer {
   0% { background-position: -200% 0; }
   100% { background-position: 200% 0; }
 }
 
-@keyframes float {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-10px); }
+@keyframes statusPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.88); }
 }
 
 .animate-fade-in {
-  animation: fadeIn 0.3s ease-out;
+  animation: fadeIn 0.22s ease-out;
 }
 
-.animate-highlight {
-  animation: highlight 1s ease-out;
+.spin {
+  animation: spin 0.9s linear infinite;
+  display: inline-block;
 }
 
-.ykt-animate-spin {
-  animation: spin 1s linear infinite;
-}
-
-/* 滚动条美化 */
 ::-webkit-scrollbar {
-  width: 6px;
+  width: 5px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #f1f5f9;
-  border-radius: 3px;
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
   background: #cbd5e1;
-  border-radius: 3px;
+  border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
   background: #94a3b8;
 }
 
-/* 主题选择器 */
-.ykt-theme-picker {
+/* ============================================
+   顶部控制栏
+   ============================================ */
+
+.ykt-topbar {
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid #e5eaf2;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ykt-topbar-row {
   display: flex;
   align-items: center;
-  gap: 4px;
+  justify-content: space-between;
+  gap: 8px;
 }
 
-.ykt-theme-dot {
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  border: 2px solid transparent;
-  cursor: pointer;
-  transition: all 0.15s ease;
-  padding: 0;
+.ykt-status-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
 }
 
-.ykt-theme-dot:hover {
-  transform: scale(1.2);
-}
-
-.ykt-theme-dot.active {
-  border-color: #1e293b;
-  box-shadow: 0 0 0 2px white, 0 0 0 4px currentColor;
+.ykt-controls-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 /* 开关按钮 */
 .ykt-switch {
   position: relative;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
 }
 
 .ykt-switch input {
@@ -244,10 +191,10 @@
 
 .ykt-switch-track {
   display: inline-block;
-  width: 44px;
-  height: 24px;
+  width: 38px;
+  height: 22px;
   background: #cbd5e1;
-  border-radius: 12px;
+  border-radius: 9999px;
   position: relative;
   transition: background 0.2s ease;
 }
@@ -257,11 +204,11 @@
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   background: white;
   border-radius: 50%;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.2);
   transition: transform 0.2s ease;
 }
 
@@ -270,48 +217,125 @@
 }
 
 .ykt-switch input:checked + .ykt-switch-track::after {
-  transform: translateX(20px);
+  transform: translateX(16px);
 }
 
-.ykt-switch input:focus + .ykt-switch-track {
-  box-shadow: 0 0 0 3px var(--theme-btn-bg);
+/* 状态胶囊 */
+.ykt-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  padding: 5px 9px;
+  border-radius: 9999px;
+  min-width: 0;
+  max-width: 100%;
+  transition: all 0.18s ease;
 }
 
-/* 下拉选择框 */
+.ykt-status-pill #statusText {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ykt-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.ykt-status-pill.active {
+  color: #0f766e;
+  background: #f0fdfa;
+  border: 1px solid #ccfbf1;
+}
+
+.ykt-status-pill.active .ykt-status-dot {
+  background: #10b981;
+}
+
+.ykt-status-pill.paused {
+  color: #64748b;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+}
+
+.ykt-status-pill.paused .ykt-status-dot {
+  background: #94a3b8;
+}
+
+.ykt-status-pill.standby {
+  color: #475569;
+  background: #eef2f7;
+  border: 1px solid #dbe3ee;
+}
+
+.ykt-status-pill.standby .ykt-status-dot {
+  background: #64748b;
+}
+
+.ykt-status-pill.refreshing {
+  color: #c2410c;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+}
+
+.ykt-status-pill.refreshing .ykt-status-dot {
+  background: #f97316;
+  animation: statusPulse 1s ease-in-out infinite;
+}
+
+.ykt-status-pill.warning {
+  color: #b91c1c;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+}
+
+.ykt-status-pill.warning .ykt-status-dot {
+  background: #ef4444;
+}
+
+/* 轮询下拉框与顶部刷新按钮 */
 .ykt-select {
   appearance: none;
-  background: white;
+  height: 30px;
+  background-color: #f8fafc;
   border: 1px solid #e2e8f0;
   border-radius: 8px;
-  padding: 6px 28px 6px 12px;
-  font-size: 13px;
+  padding: 0 26px 0 10px;
+  font-size: 12px;
+  font-weight: 500;
   color: #475569;
   cursor: pointer;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%2394a3b8'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M19 9l-7 7-7-7'%3E%3C/path%3E%3C/svg%3E");
   background-repeat: no-repeat;
-  background-position: right 8px center;
-  background-size: 16px;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  background-position: right 7px center;
+  background-size: 14px;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
 .ykt-select:hover {
-  border-color: var(--theme-primary);
+  background-color: #ffffff;
+  border-color: #cbd5e1;
 }
 
 .ykt-select:focus {
   outline: none;
+  background-color: #ffffff;
   border-color: var(--theme-primary);
-  box-shadow: 0 0 0 3px var(--theme-btn-bg);
 }
 
-/* 添加锦囊按钮 */
-.ykt-add-btn {
-  width: 24px;
-  height: 24px;
-  background: var(--theme-primary);
-  color: white;
-  border: none;
-  border-radius: 4px;
+.ykt-top-icon-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #475569;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -319,68 +343,177 @@
   transition: all 0.15s ease;
 }
 
-.ykt-add-btn:hover {
+.ykt-top-icon-btn:hover {
+  background: #ffffff;
+  color: var(--theme-primary);
+  border-color: var(--theme-border);
+}
+
+.ykt-top-icon-btn:active {
+  transform: scale(0.95);
+}
+
+/* 一体化添加栏 */
+.ykt-add-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ykt-add-input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+  padding: 0 11px;
+  font-size: 12.5px;
+  color: #1e293b;
+  transition: all 0.15s ease;
+}
+
+.ykt-add-input::placeholder {
+  color: #94a3b8;
+}
+
+.ykt-add-input:focus {
+  outline: none;
+  background: #ffffff;
+  border-color: var(--theme-primary);
+  box-shadow: 0 0 0 3px var(--theme-btn-bg);
+}
+
+.ykt-add-btn {
+  width: 34px;
+  height: 34px;
+  background: var(--theme-primary);
+  color: white;
+  border: none;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, transform 0.12s ease;
+}
+
+.ykt-add-btn:hover:not(:disabled) {
   background: var(--theme-primary-dark);
 }
 
-.ykt-add-btn:active {
+.ykt-add-btn:active:not(:disabled) {
   transform: scale(0.95);
 }
 
 .ykt-add-btn:disabled {
-  opacity: 0.6;
+  opacity: 0.55;
   cursor: not-allowed;
 }
 
 .ykt-add-btn svg {
-  width: 12px;
-  height: 12px;
+  width: 15px;
+  height: 15px;
 }
 
-/* 空状态动画 */
-#emptyState > div:first-child {
-  animation: float 3s ease-in-out infinite;
+.ykt-inline-alert {
+  font-size: 12px;
+  color: #dc2626;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+
+.ykt-inline-alert.hidden {
+  display: none;
 }
 
 /* ============================================
-   锦囊区块样式
+   主区域与空状态
+   ============================================ */
+
+.ykt-main {
+  padding: 12px;
+}
+
+.ykt-empty-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 56px 20px;
+}
+
+.ykt-empty-hero.hidden {
+  display: none;
+}
+
+.ykt-empty-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: var(--theme-bg-start);
+  color: var(--theme-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 14px;
+}
+
+.ykt-empty-icon svg {
+  width: 24px;
+  height: 24px;
+}
+
+.ykt-empty-hero h3 {
+  font-size: 15px;
+  font-weight: 600;
+  color: #334155;
+  margin: 0 0 6px;
+}
+
+.ykt-empty-hero p {
+  font-size: 12.5px;
+  color: #94a3b8;
+  margin: 0;
+}
+
+/* ============================================
+   锦囊卡片与头部
    ============================================ */
 
 .jinnang-section {
-  background: white;
-  border-radius: 16px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.06);
+  background: #ffffff;
+  border: 1px solid #e4e9f1;
+  border-radius: 14px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
   overflow: hidden;
-  margin-bottom: 16px;
-  transition: box-shadow 0.2s ease;
+  margin-bottom: 12px;
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
 }
 
 .jinnang-section:hover {
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.07);
 }
 
-/* 锦囊头部 - 使用主题变量 */
 .ykt-jinnang-header {
   padding: 10px 12px;
-  background: linear-gradient(135deg, var(--theme-bg-start) 0%, var(--theme-bg-end) 100%);
-  border-bottom: 1px solid var(--theme-border);
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  border-bottom: 1px solid #e8edf4;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-}
-
-.ykt-jinnang-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
+  cursor: pointer;
+  user-select: none;
 }
 
 .ykt-jinnang-title-row {
   display: flex;
   align-items: center;
-  gap: 8px;
   flex: 1;
   min-width: 0;
 }
@@ -388,8 +521,8 @@
 .ykt-jinnang-title-row h3 {
   font-size: 14px;
   font-weight: 600;
-  color: var(--theme-text);
-  line-height: 1.3;
+  color: #0f172a;
+  line-height: 1.35;
   margin: 0;
   white-space: nowrap;
   overflow: hidden;
@@ -399,122 +532,57 @@
 }
 
 .ykt-jinnang-title-row h3:hover {
-  color: var(--theme-primary-dark);
+  color: #334155;
   text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
-.ykt-jinnang-code {
-  font-size: 11px;
-  color: var(--theme-text);
-  background: var(--theme-btn-bg);
-  padding: 2px 6px;
-  border-radius: 4px;
+.ykt-jinnang-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
   flex-shrink: 0;
 }
 
-/* 图标按钮 - 使用主题变量 */
 .ykt-icon-btn {
   width: 26px;
   height: 26px;
-  border-radius: 6px;
+  border-radius: 7px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--theme-text);
+  color: #64748b;
   background: transparent;
   border: none;
   cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
 }
 
 .ykt-icon-btn:hover {
-  background: var(--theme-btn-hover);
-  color: var(--theme-primary-dark);
+  background: #edf2f7;
+  color: #0f172a;
+}
+
+.ykt-icon-btn.delete-btn {
+  color: #94a3b8;
+}
+
+.ykt-icon-btn.delete-btn:hover {
+  background: rgba(239, 68, 68, 0.12);
+  color: #dc2626;
 }
 
 .ykt-icon-btn:active {
-  transform: scale(0.95);
+  transform: scale(0.92);
 }
 
 .ykt-icon-btn svg {
-  width: 18px;
-  height: 18px;
+  width: 15px;
+  height: 15px;
 }
 
-/* 刷新按钮 - 带背景色 */
-.ykt-refresh-btn {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: white;
-  background: var(--theme-primary);
-  border: none;
-  cursor: pointer;
-  transition: all 0.15s ease;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
-}
-
-.ykt-refresh-btn:hover {
-  background: var(--theme-primary-dark);
-  transform: scale(1.05);
-}
-
-.ykt-refresh-btn:active {
-  transform: scale(0.95);
-}
-
-.ykt-refresh-btn svg {
-  width: 16px;
-  height: 16px;
-}
-
-/* 统计信息徽章 - 使用主题变量 */
-.ykt-stats-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 16px;
-  background: white;
-  border: 1px solid var(--theme-border);
-  border-radius: 12px;
-  font-size: 12px;
-  color: var(--theme-text);
-  margin-top: 12px;
-}
-
-/* 统计信息徽章 - 居中版本 */
-.ykt-stats-badge-center {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-  padding: 8px 16px;
-  background: white;
-  border: 1px solid #a8c7fa;
-  border-radius: 12px;
-  font-size: 12px;
-  color: #1a73e8;
-  margin-top: 12px;
-}
-
-.ykt-stats-item {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.ykt-stats-item .count {
-  font-weight: 700;
-  font-size: 14px;
-  color: #4285F4;
-}
-
-/* 锦囊内容区域 */
 .ykt-jinnang-content {
-  padding: 16px;
+  padding: 14px;
   display: none;
 }
 
@@ -522,249 +590,177 @@
   display: block;
 }
 
-/* 区块标题 */
+.ykt-block {
+  margin-bottom: 14px;
+}
+
+/* ============================================
+   区块标题与分段切换
+   ============================================ */
+
 .ykt-section-title {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
-  color: #64748b;
-  margin-bottom: 12px;
+  color: #334155;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+  margin-bottom: 9px;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
+}
+
+.ykt-section-title::before {
+  content: '';
+  width: 3px;
+  height: 12px;
+  border-radius: 9999px;
+  background: #475569;
+  flex-shrink: 0;
 }
 
 .ykt-section-stats {
-  font-weight: 400;
+  font-size: 11.5px;
+  font-weight: 500;
   color: #94a3b8;
+  font-variant-numeric: tabular-nums;
 }
 
-/* 交易记录头部 */
 .ykt-trades-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 12px;
+  margin-bottom: 8px;
 }
 
 .ykt-trades-header .ykt-section-title {
   margin-bottom: 0;
 }
 
-/* 交易记录 Tab 切换 */
 .ykt-trades-tabs {
-  display: flex;
-  gap: 4px;
+  display: inline-flex;
+  gap: 2px;
   background: #f1f5f9;
-  padding: 3px;
-  border-radius: 8px;
+  padding: 2px;
+  border-radius: 7px;
 }
 
 .ykt-tab-btn {
-  padding: 4px 12px;
-  font-size: 12px;
+  padding: 3px 10px;
+  font-size: 11.5px;
   font-weight: 500;
   color: #64748b;
   background: transparent;
   border: none;
-  border-radius: 6px;
+  border-radius: 5px;
   cursor: pointer;
-  transition: all 0.15s ease;
-  position: relative;
-  z-index: 20;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .ykt-tab-btn:hover {
-  color: var(--theme-primary);
+  color: #0f172a;
 }
 
 .ykt-tab-btn.active {
-  background: white;
-  color: var(--theme-primary);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
-}
-
-/* ============================================
-   持仓卡片样式
-   ============================================ */
-
-.ykt-positions-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 10px;
-  margin-bottom: 20px;
-}
-
-.ykt-position-card {
-  position: relative;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  padding: 12px;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.ykt-position-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
-  border-color: var(--theme-primary);
-}
-
-.ykt-position-card .stock-name {
+  background: #ffffff;
+  color: #0f172a;
   font-weight: 600;
-  font-size: 13px;
-  color: #1e293b;
-  margin-bottom: 2px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
 
-.ykt-position-card .stock-code {
-  font-size: 11px;
-  color: #94a3b8;
-  margin-bottom: 8px;
-}
-
-/* 右上角容器 */
-.ykt-position-card .card-top-right {
-  position: absolute;
-  top: 6px;
-  right: 8px;
+/* 交易记录折叠态摘要条 */
+.ykt-trades-summary {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 4px;
-}
-
-.ykt-position-card .cost-badge {
-  font-size: 9px;
-  padding: 4px 6px;
-  border-radius: 4px;
-  font-weight: 500;
-}
-
-.ykt-position-card .cost-badge .price-grid {
-  display: grid;
-  grid-template-columns: auto auto;
-  gap: 1px 4px;
   align-items: center;
-}
-
-.ykt-position-card .cost-badge .label {
-  opacity: 0.8;
-}
-
-.ykt-position-card .cost-badge .value {
-  font-weight: 600;
-}
-
-/* 盈利状态 - 红色 */
-.ykt-position-card .cost-badge.profit {
-  background: rgba(220, 38, 38, 0.12);
-  color: #dc2626;
-}
-
-/* 亏损状态 - 绿色 */
-.ykt-position-card .cost-badge.loss {
-  background: rgba(22, 163, 74, 0.12);
-  color: #16a34a;
-}
-
-.ykt-position-card .weight-bar {
-  height: 6px;
-  background: #e2e8f0;
-  border-radius: 3px;
-  overflow: hidden;
-  margin-bottom: 6px;
-}
-
-.ykt-position-card .weight-fill {
-  height: 100%;
-  background: linear-gradient(90deg, var(--theme-primary-light), var(--theme-primary));
-  border-radius: 3px;
-  transition: width 0.3s ease;
-}
-
-.ykt-position-card .stats-row {
-  display: flex;
   justify-content: space-between;
-  font-size: 11px;
+  gap: 8px;
+  padding: 7px 11px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid #e5eaf1;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
-.ykt-position-card .weight-text {
-  color: #64748b;
-}
-
-.ykt-position-card .gain-loss {
-  font-weight: 600;
-}
-
-.ykt-position-card .gain-loss.positive {
-  color: #dc2626;
-}
-
-.ykt-position-card .gain-loss.negative {
-  color: #16a34a;
-}
-
-/* 已清仓持仓卡片样式 */
-.ykt-position-card.cleared {
+.ykt-trades-summary:hover {
   background: #f1f5f9;
   border-color: #cbd5e1;
-  opacity: 0.7;
 }
 
-.ykt-position-card.cleared:hover {
-  border-color: #94a3b8;
-  opacity: 0.85;
-}
-
-.ykt-position-card.cleared .stock-name {
-  color: #64748b;
-}
-
-.ykt-position-card.cleared .weight-fill {
-  background: #94a3b8;
-}
-
-.cleared-tag {
-  display: inline-block;
-  font-size: 9px;
-  color: #64748b;
-  background: #e2e8f0;
-  border: 1px solid #cbd5e1;
-  border-radius: 4px;
-  padding: 2px 6px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-/* ============================================
-   交易卡片样式
-   ============================================ */
-
-.ykt-trades-list {
+.ykt-trades-summary-content {
   display: flex;
-  flex-direction: column;
-  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+.trades-summary-empty {
+  color: #94a3b8;
+}
+
+.trades-summary-prefix {
+  color: #64748b;
+  font-weight: 500;
+  margin-right: 2px;
+}
+
+.trades-summary-buy {
+  color: #dc2626;
+  font-weight: 600;
+}
+
+.trades-summary-sell {
+  color: #16a34a;
+  font-weight: 600;
+}
+
+.trades-summary-neutral {
+  color: #475569;
+  font-weight: 600;
+}
+
+.trades-summary-sep {
+  color: #cbd5e1;
+}
+
+.ykt-trades-summary-chevron {
+  width: 14px;
+  height: 14px;
+  color: #94a3b8;
+  flex-shrink: 0;
+  transition: color 0.15s ease;
+}
+
+.ykt-trades-summary:hover .ykt-trades-summary-chevron {
+  color: #64748b;
 }
 
 /* ============================================
-   Summary 账户概览样式
+   锦囊概览 Summary
    ============================================ */
 
 .ykt-summary-section {
-  background: linear-gradient(135deg, var(--theme-bg-start) 0%, var(--theme-bg-end) 100%);
-  border: 1px solid var(--theme-border);
-  border-radius: 12px;
-  padding: 14px;
+  background: #f8fafc;
+  border: 1px solid #e5eaf1;
+  border-radius: 11px;
+  padding: 12px;
 }
 
 .ykt-summary-row {
   display: flex;
-  justify-content: space-between;
-  margin-bottom: 12px;
+  align-items: center;
+  justify-content: space-around;
+  margin-bottom: 10px;
+}
+
+.ykt-summary-divider {
+  width: 1px;
+  height: 26px;
+  background: #e2e8f0;
 }
 
 .ykt-summary-item {
@@ -772,7 +768,7 @@
   flex-direction: column;
   align-items: center;
   flex: 1;
-  gap: 4px;
+  gap: 3px;
 }
 
 .ykt-summary-label {
@@ -783,7 +779,8 @@
 .ykt-summary-value {
   font-size: 15px;
   font-weight: 700;
-  color: var(--theme-primary);
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
 }
 
 .ykt-summary-value.positive {
@@ -795,22 +792,29 @@
 }
 
 .ykt-summary-yields {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  background: rgba(255, 255, 255, 0.78);
+  border-radius: 8px;
+  padding: 6px 2px;
 }
 
 .ykt-yield-item {
   display: flex;
   flex-direction: column;
   align-items: center;
-  flex: 1;
-  padding: 6px 4px;
-  background: rgba(255, 255, 255, 0.6);
-  border-radius: 8px;
+  gap: 2px;
+  position: relative;
 }
 
-.ykt-yield-item + .ykt-yield-item {
-  margin-left: 6px;
+.ykt-yield-item + .ykt-yield-item::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 18%;
+  bottom: 18%;
+  width: 1px;
+  background: rgba(203, 213, 225, 0.65);
 }
 
 .ykt-yield-label {
@@ -822,6 +826,7 @@
   font-size: 12px;
   font-weight: 600;
   color: #475569;
+  font-variant-numeric: tabular-nums;
 }
 
 .ykt-yield-value.positive {
@@ -833,138 +838,480 @@
 }
 
 /* ============================================
-   Trade Card 样式
+   持仓卡片（在持高光立体卡片 vs 已清仓虚线灰底横条）
    ============================================ */
 
-.ykt-trade-card {
+.ykt-positions-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.ykt-position-card.active-holding {
   position: relative;
-  border-radius: 12px;
-  padding: 14px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 10px 11px;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
   cursor: pointer;
-  transition: all 0.2s ease;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
 }
 
-.ykt-trade-card:hover {
-  transform: translateX(4px);
+/* 盈利持仓卡片 - 红色语义边框与微暖渐变 */
+.ykt-position-card.active-holding.is-profit {
+  background: linear-gradient(180deg, #fff5f5 0%, #ffffff 52%);
+  border-color: #fca5a5;
 }
 
-.ykt-trade-card.buy {
-  background: linear-gradient(135deg, #fef2f2 0%, #fee2e2 100%);
-  border: 1px solid #fecaca;
+.ykt-position-card.active-holding.is-profit:hover {
+  transform: translateY(-1px);
+  border-color: #ef4444;
+  box-shadow: 0 4px 12px rgba(239, 68, 68, 0.1);
 }
 
-.ykt-trade-card.sell {
-  background: linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%);
-  border: 1px solid #bbf7d0;
+/* 亏损持仓卡片 - 绿色语义边框与微冷薄荷渐变 */
+.ykt-position-card.active-holding.is-loss {
+  background: linear-gradient(180deg, #f2fdf6 0%, #ffffff 52%);
+  border-color: #86efac;
 }
 
-.ykt-trade-card.close {
-  background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%);
+.ykt-position-card.active-holding.is-loss:hover {
+  transform: translateY(-1px);
+  border-color: #10b981;
+  box-shadow: 0 4px 12px rgba(16, 185, 129, 0.1);
+}
+
+/* 平盘持仓卡片 (0.00%) - 中性灰阶 */
+.ykt-position-card.active-holding.is-flat:hover {
+  transform: translateY(-1px);
+  border-color: #94a3b8;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+}
+
+.ykt-position-card .position-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.ykt-position-card .stock-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.ykt-position-card .stock-name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 4px;
+  margin-bottom: 2px;
+  min-width: 0;
+}
+
+.ykt-position-card.active-holding .stock-name {
+  font-weight: 700;
+  font-size: 13.5px;
+  color: #0f172a;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.ykt-position-card .stock-code {
+  font-size: 10.5px;
+  color: #64748b;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 新建仓标识 - 天蓝色 */
+.new-position-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  line-height: 1.2;
+  font-weight: 600;
+  color: #0284c7;
+  background: linear-gradient(135deg, #e0f2fe 0%, #bae6fd 100%);
+  border: 1px solid #7dd3fc;
+  border-radius: 9999px;
+  padding: 1px 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ykt-position-card .card-top-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.ykt-position-card .cost-badge {
+  font-size: 9.5px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.ykt-position-card .cost-badge .price-grid {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 1px 4px;
+  align-items: center;
+}
+
+.ykt-position-card .cost-badge .label {
+  opacity: 0.78;
+}
+
+.ykt-position-card .cost-badge .value {
+  font-weight: 600;
+  text-align: right;
+}
+
+.ykt-position-card .cost-badge.profit {
+  background: #fef2f2;
+  color: #dc2626;
+  border: 1px solid rgba(252, 165, 165, 0.55);
+}
+
+.ykt-position-card .cost-badge.loss {
+  background: #f0fdf4;
+  color: #16a34a;
+  border: 1px solid rgba(134, 239, 172, 0.6);
+}
+
+.ykt-position-card .cost-badge.flat {
+  background: #f1f5f9;
+  color: #475569;
   border: 1px solid #cbd5e1;
 }
 
-/* Trade Card 2行4角布局 */
+.ykt-position-card .weight-bar {
+  height: 5px;
+  background: #edf2f7;
+  border-radius: 9999px;
+  overflow: hidden;
+  margin-bottom: 6px;
+}
+
+.ykt-position-card .weight-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #cbd5e1, #94a3b8);
+  border-radius: 9999px;
+  transition: width 0.3s ease;
+}
+
+.ykt-position-card.active-holding.is-profit .weight-fill {
+  background: linear-gradient(90deg, #fca5a5, #ef4444);
+}
+
+.ykt-position-card.active-holding.is-loss .weight-fill {
+  background: linear-gradient(90deg, #86efac, #10b981);
+}
+
+.ykt-position-card .stats-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ykt-position-card .weight-text {
+  color: #475569;
+  font-weight: 600;
+}
+
+.ykt-position-card .gain-loss {
+  font-weight: 700;
+}
+
+.ykt-position-card .gain-loss.positive {
+  color: #dc2626;
+}
+
+.ykt-position-card .gain-loss.negative {
+  color: #16a34a;
+}
+
+.ykt-position-card .gain-loss.flat {
+  color: #64748b;
+}
+
+/* ============================================
+   已清仓独立分区 - 紧凑凹陷虚线灰条（强视觉区分）
+   ============================================ */
+
+.ykt-cleared-section {
+  margin-top: 10px;
+}
+
+.ykt-cleared-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  color: #94a3b8;
+}
+
+.ykt-cleared-divider::before,
+.ykt-cleared-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: #e2e8f0;
+}
+
+.ykt-cleared-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ykt-position-card.cleared {
+  background: #eef2f6;
+  border: 1px dashed #cbd5e1;
+  border-radius: 8px;
+  padding: 6px 10px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.ykt-position-card.cleared:hover {
+  background: #e5ebf2;
+  border-color: #94a3b8;
+}
+
+.ykt-position-card.cleared .cleared-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ykt-position-card.cleared .stock-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ykt-position-card.cleared .stock-code {
+  font-size: 10.5px;
+  color: #94a3b8;
+  flex-shrink: 0;
+}
+
+.ykt-position-card.cleared .cleared-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ykt-position-card.cleared .cleared-pnl-label {
+  font-size: 10.5px;
+  color: #94a3b8;
+}
+
+.ykt-position-card.cleared .gain-loss {
+  font-weight: 600;
+  opacity: 0.75;
+}
+
+.cleared-tag {
+  display: inline-flex;
+  align-items: center;
+  font-size: 9.5px;
+  line-height: 1.2;
+  color: #475569;
+  background: #dbe2ec;
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* ============================================
+   交易记录卡片
+   ============================================ */
+
+.ykt-trades-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ykt-trade-card {
+  position: relative;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-left-width: 3px;
+  border-radius: 10px;
+  padding: 10px 12px;
+  cursor: pointer;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+}
+
+.ykt-trade-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.05);
+}
+
+.ykt-trade-card.buy {
+  border-left-color: #ef4444;
+  background: linear-gradient(90deg, rgba(254, 242, 242, 0.55) 0%, #ffffff 42%);
+}
+
+.ykt-trade-card.sell {
+  border-left-color: #10b981;
+  background: linear-gradient(90deg, rgba(240, 253, 244, 0.6) 0%, #ffffff 42%);
+}
+
+.ykt-trade-card.close {
+  border-left-color: #94a3b8;
+  background: #f8fafc;
+}
+
 .ykt-trade-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
 }
 
-.ykt-trade-row:first-child {
-  margin-bottom: 6px;
+.ykt-trade-bottom {
+  margin-top: 6px;
 }
 
 .ykt-trade-left {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  min-width: 0;
 }
 
 .ykt-trade-type {
-  font-weight: 700;
-  font-size: 12px;
-  padding: 3px 10px;
-  border-radius: 6px;
-  color: white;
+  font-weight: 600;
+  font-size: 11px;
+  line-height: 1.25;
+  padding: 2px 7px;
+  border-radius: 5px;
+  flex-shrink: 0;
 }
 
 .ykt-trade-card.buy .ykt-trade-type {
-  background: #dc2626;
+  color: #dc2626;
+  background: #fee2e2;
 }
 
 .ykt-trade-card.sell .ykt-trade-type {
-  background: #16a34a;
+  color: #15803d;
+  background: #dcfce7;
 }
 
 .ykt-trade-card.close .ykt-trade-type {
-  background: #64748b;
+  color: #475569;
+  background: #e2e8f0;
 }
 
 .ykt-trade-industry {
-  font-size: 11px;
+  font-size: 10.5px;
   color: #64748b;
-  background: rgba(100, 116, 139, 0.1);
-  padding: 2px 8px;
+  background: #f1f5f9;
+  padding: 1px 6px;
   border-radius: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ykt-trade-time {
   font-size: 11px;
   color: #94a3b8;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
 }
 
 .ykt-trade-stock {
   font-weight: 600;
-  font-size: 14px;
+  font-size: 13px;
   color: #1e293b;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ykt-trade-stock-code {
   font-size: 11px;
-  color: #64748b;
+  color: #94a3b8;
   font-weight: 400;
-  margin-left: 6px;
+  margin-left: 5px;
+  font-variant-numeric: tabular-nums;
 }
 
-.ykt-trade-position {
-  font-size: 12px;
-  color: #475569;
-  font-weight: 500;
+.ykt-trade-price {
+  font-size: 13px;
+  font-weight: 600;
+  color: #334155;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
 }
 
-/* 空状态 */
 .ykt-empty-state {
   text-align: center;
-  padding: 24px;
+  padding: 18px 12px;
   color: #94a3b8;
-  font-size: 13px;
+  font-size: 12px;
   background: #f8fafc;
-  border-radius: 10px;
+  border-radius: 9px;
   border: 1px dashed #e2e8f0;
 }
 
 /* ============================================
-   刷新状态样式 - 橙色主题
+   刷新中卡片高亮状态
    ============================================ */
 
 .jinnang-section.refreshing {
   position: relative;
-  overflow: hidden;
-  border: 2px solid #f97316 !important;
-  box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.15), 0 4px 12px rgba(249, 115, 22, 0.2) !important;
+  border-color: #fb923c !important;
+  box-shadow: 0 0 0 2px rgba(249, 115, 22, 0.14), 0 4px 12px rgba(249, 115, 22, 0.12) !important;
 }
 
 .jinnang-section.refreshing::before {
   content: '';
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  inset: 0;
   background: linear-gradient(
     90deg,
     transparent 0%,
-    rgba(251, 146, 60, 0.15) 50%,
+    rgba(251, 146, 60, 0.1) 50%,
     transparent 100%
   );
   background-size: 200% 100%;
@@ -973,7 +1320,6 @@
   z-index: 10;
 }
 
-/* 刷新状态的头部样式 - 橙色主题 */
 .jinnang-section.refreshing .ykt-jinnang-header {
   background: linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%) !important;
   border-bottom-color: #fed7aa !important;
@@ -983,42 +1329,14 @@
   color: #c2410c !important;
 }
 
-.jinnang-section.refreshing .ykt-jinnang-code {
-  background: rgba(251, 146, 60, 0.15) !important;
+.jinnang-section.refreshing .ykt-section-title::before {
+  background: linear-gradient(180deg, #ea580c 0%, #fb923c 100%);
+}
+
+.jinnang-section.refreshing .ykt-icon-btn:not(.delete-btn) {
   color: #ea580c !important;
 }
 
-.jinnang-section.refreshing .ykt-stats-badge {
-  border-color: #fed7aa !important;
-  color: #9a3412 !important;
-}
-
-.jinnang-section.refreshing .ykt-stats-item .count {
-  color: #ea580c !important;
-}
-
-.jinnang-section.refreshing .ykt-icon-btn {
-  color: #ea580c !important;
-}
-
-.jinnang-section.refreshing .ykt-icon-btn:hover {
-  background: rgba(251, 146, 60, 0.2) !important;
-}
-
-/* 旋转动画 */
-.spin {
-  animation: spin 1s linear infinite;
-  display: inline-block;
-}
-
-/* ============================================
-   操作按钮悬停效果
-   ============================================ */
-
-button:hover:not(:disabled) {
-  transform: translateY(-1px);
-}
-
-button:active:not(:disabled) {
-  transform: translateY(0);
+.jinnang-section.refreshing .ykt-icon-btn:not(.delete-btn):hover {
+  background: rgba(251, 146, 60, 0.18) !important;
 }

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="blue">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -7,71 +7,77 @@
   <link rel="stylesheet" href="tailwind.css">
   <link rel="stylesheet" href="sidepanel.css">
 </head>
-<body class="ykt-root bg-slate-50 min-h-screen">
+<body class="ykt-root">
   <div class="flex flex-col h-screen">
     <!-- 顶部控制栏 -->
-    <header class="bg-white shadow-sm border-b border-slate-200 p-4">
-      <!-- 第一行：开关 + 刷新间隔 -->
-      <div class="flex items-center justify-between gap-4">
-        <!-- 全局开关 -->
-        <label class="ykt-switch inline-flex items-center cursor-pointer">
-          <input type="checkbox" id="globalToggle" checked>
-          <span class="ykt-switch-track" aria-hidden="true"></span>
-        </label>
-        <div class="flex-1"></div>
-        <select id="pollIntervalSelect" class="ykt-select" title="刷新间隔">
-          <option value="0.5">30秒</option>
-          <option value="1" selected>1分钟</option>
-          <option value="2">2分钟</option>
-          <option value="5">5分钟</option>
-          <option value="10">10分钟</option>
-        </select>
+    <header class="ykt-topbar">
+      <!-- 第一行：监控开关与状态 + 轮询间隔 + 立即刷新 -->
+      <div class="ykt-topbar-row">
+        <div class="ykt-status-group">
+          <label class="ykt-switch" title="开启或暂停自动监控">
+            <input type="checkbox" id="globalToggle" checked>
+            <span class="ykt-switch-track" aria-hidden="true"></span>
+          </label>
+          <span id="statusBadge" class="ykt-status-pill active">
+            <span class="ykt-status-dot"></span>
+            <span id="statusText">监控中</span>
+          </span>
+        </div>
+
+        <div class="ykt-controls-right">
+          <select id="pollIntervalSelect" class="ykt-select" title="自动轮询间隔">
+            <option value="0.5">30秒</option>
+            <option value="1" selected>1分钟</option>
+            <option value="2">2分钟</option>
+            <option value="5">5分钟</option>
+            <option value="10">10分钟</option>
+          </select>
+          <button type="button" id="refreshAllBtn" class="ykt-top-icon-btn" title="立即刷新全部锦囊">
+            <svg id="refreshAllIcon" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
+            </svg>
+          </button>
+        </div>
       </div>
-      
-      <!-- 添加锦囊 -->
-      <div class="mt-3 flex items-center justify-between gap-3">
-        <input 
-          type="text" 
-          id="jinNangInput" 
-          placeholder="输入锦囊ID或URL"
-          class="flex-1 h-9 bg-white border border-slate-300 text-slate-900 text-sm rounded-lg px-3 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+
+      <!-- 第二行：一体化添加锦囊输入栏 -->
+      <div class="ykt-add-bar">
+        <input
+          type="text"
+          id="jinNangInput"
+          placeholder="输入锦囊 ID 或链接添加监控"
+          autocomplete="off"
+          class="ykt-add-input"
         >
-        <button id="addJinNangBtn" class="ykt-add-btn" title="添加锦囊">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path>
+        <button type="button" id="addJinNangBtn" class="ykt-add-btn" title="添加锦囊">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M12 4v16m8-8H4"></path>
           </svg>
         </button>
       </div>
-      
-      <!-- 错误提示 -->
-      <div id="errorMessage" class="hidden mt-2 text-red-500 text-sm"></div>
-      
-      <!-- 隐藏的兼容按钮 -->
-      <button id="expandAllBtn" class="hidden"></button>
-      <button id="collapseAllBtn" class="hidden"></button>
-      <button id="refreshBtn" class="hidden"><span id="refreshIcon"></span></button>
+
+      <!-- 错误或异常提示（仅异常时显示） -->
+      <div id="errorMessage" class="ykt-inline-alert hidden"></div>
     </header>
-    
+
     <!-- 锦囊列表区域 -->
-    <main class="flex-1 overflow-y-auto p-4">
+    <main class="ykt-main flex-1 overflow-y-auto">
       <!-- 空状态 -->
-      <div id="emptyState" class="hidden flex-col items-center justify-center text-center py-12">
-        <div class="text-6xl mb-4">📭</div>
-        <h3 class="text-lg font-medium text-slate-700 mb-2">还没有监控的锦囊</h3>
-        <p class="text-slate-500 text-sm">在上方输入锦囊ID添加监控</p>
+      <div id="emptyState" class="ykt-empty-hero hidden">
+        <div class="ykt-empty-icon">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"></path>
+          </svg>
+        </div>
+        <h3>暂无监控锦囊</h3>
+        <p>在上方输入有看投锦囊 ID 或页面链接即可开始追踪</p>
       </div>
-      
-      <!-- 锦囊分区将在这里动态生成 -->
+
+      <!-- 锦囊卡片列表 -->
       <div id="jinNangList"></div>
     </main>
-    
-    <!-- 底部状态栏 -->
-    <footer class="bg-white border-t border-slate-200 p-3 flex items-center justify-between text-xs">
-      <span id="serverHealthLabel" class="font-medium text-slate-500">等待连接...</span>
-      <span id="lastUpdateTime" class="text-slate-500">等待更新...</span>
-    </footer>
   </div>
-  
+
   <script src="sidepanel.js"></script>
 </body>
 </html>
