@@ -1450,6 +1450,9 @@ async function handleMessage(message, sender, sendResponse) {
         await removeJinNang(message.jinNangId);
         sendResponse({ success: true });
         break;
+      case 'REORDER_JINNANG':
+        sendResponse(await reorderJinNangList(message.orderedIds));
+        break;
       case 'FORCE_REFRESH':
         await triggerFullRefresh({ force: true });
         sendResponse({ success: true });
@@ -2003,6 +2006,41 @@ async function removeJinNang(jinNangId) {
   });
 
   notifyDataUpdated();
+}
+
+async function reorderJinNangList(orderedIds) {
+  if (!Array.isArray(orderedIds)) {
+    return { success: false, error: '无效的排序参数' };
+  }
+
+  await withStorageLock(async () => {
+    const data = await chrome.storage.local.get(['jinNangList']);
+    const currentList = deduplicateJinNangList(data.jinNangList || []);
+    const byId = new Map(currentList.map(item => [String(item.id), item]));
+    const seen = new Set();
+    const reordered = [];
+
+    for (const rawId of orderedIds) {
+      if (rawId === null || rawId === undefined) continue;
+      const id = String(rawId).trim();
+      if (!id || seen.has(id) || !byId.has(id)) continue;
+      seen.add(id);
+      reordered.push(byId.get(id));
+    }
+
+    for (const item of currentList) {
+      const id = String(item.id);
+      if (!seen.has(id)) {
+        seen.add(id);
+        reordered.push(item);
+      }
+    }
+
+    await chrome.storage.local.set({ jinNangList: reordered });
+  });
+
+  notifyDataUpdated();
+  return { success: true };
 }
 
 async function openStockPage(stockCode) {
