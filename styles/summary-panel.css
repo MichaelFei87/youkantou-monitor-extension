@@ -1,0 +1,408 @@
+/* ============================================
+   有看投锦囊监控 - 账户概览与量化指标面板 (styles/summary-panel.css)
+   ============================================ */
+
+.ykt-summary-block {
+  margin-bottom: 14px;
+}
+
+/* 顶部标题行：左侧标题 + 简介提示，右侧策略标签胶囊 */
+.ykt-summary-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  min-width: 0;
+}
+
+.ykt-summary-header .ykt-section-title {
+  margin-bottom: 0;
+  flex-shrink: 0;
+}
+
+.ykt-summary-intro-tip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 9999px;
+  color: #94a3b8;
+  cursor: help;
+  flex-shrink: 0;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.ykt-summary-intro-tip:hover {
+  color: var(--theme-primary, #1a73e8);
+  background: var(--theme-btn-bg, rgba(26, 115, 232, 0.1));
+}
+
+.ykt-summary-intro-icon {
+  width: 13px;
+  height: 13px;
+  display: block;
+}
+
+.ykt-strategy-tags {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.ykt-strategy-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 7px;
+  border-radius: 9999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: #475569;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 84px;
+}
+
+/* 主看板容器（支持容器查询自适应 320px–420px 侧栏宽度） */
+.ykt-summary-dashboard {
+  container-type: inline-size;
+  background: #f8fafc;
+  border: 1px solid #e4e9f2;
+  border-radius: 12px;
+  padding: 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* ============================================
+   Bento Hero KPI 三列主指标网格
+   ============================================ */
+
+.ykt-summary-hero-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ykt-kpi-card {
+  position: relative;
+  background: #ffffff;
+  border: 1px solid #e5eaf2;
+  border-radius: 9px;
+  padding: 8px 8px 7px;
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.ykt-kpi-card.is-today::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2.5px;
+  background: linear-gradient(90deg, #94a3b8, #cbd5e1);
+}
+
+/* 今日收益主卡片语义底色：盈利微暖红 / 亏损微冷薄荷 / 平盘中性灰阶 */
+.ykt-kpi-card.is-today.is-profit {
+  background: linear-gradient(165deg, #fff1f2 0%, #fff9f9 62%, #ffffff 100%);
+  border-color: #fecdd3;
+  box-shadow: 0 1px 3px rgba(220, 38, 38, 0.06);
+}
+
+.ykt-kpi-card.is-today.is-profit::before {
+  background: linear-gradient(90deg, #dc2626, #f87171);
+}
+
+.ykt-kpi-card.is-today.is-loss {
+  background: linear-gradient(165deg, #ecfdf5 0%, #f5fdf9 62%, #ffffff 100%);
+  border-color: #a7f3d0;
+  box-shadow: 0 1px 3px rgba(22, 163, 74, 0.06);
+}
+
+.ykt-kpi-card.is-today.is-loss::before {
+  background: linear-gradient(90deg, #16a34a, #34d399);
+}
+
+.ykt-kpi-card.is-today.is-flat {
+  background: linear-gradient(180deg, #f8fafc 0%, #ffffff 100%);
+  border-color: #e2e8f0;
+}
+
+.ykt-kpi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  min-width: 0;
+}
+
+.ykt-kpi-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: #64748b;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.ykt-kpi-card.is-today.is-profit .ykt-kpi-label {
+  color: #9f1239;
+}
+
+.ykt-kpi-card.is-today.is-loss .ykt-kpi-label {
+  color: #166534;
+}
+
+.ykt-kpi-trend-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  color: #94a3b8;
+}
+
+.ykt-kpi-card.is-today.is-profit .ykt-kpi-trend-icon {
+  color: #dc2626;
+}
+
+.ykt-kpi-card.is-today.is-loss .ykt-kpi-trend-icon {
+  color: #16a34a;
+}
+
+.ykt-kpi-trend-icon svg {
+  width: 11px;
+  height: 11px;
+  display: block;
+}
+
+.ykt-kpi-value {
+  margin-top: 6px;
+  font-size: 15.5px;
+  font-weight: 700;
+  line-height: 1.22;
+  letter-spacing: -0.025em;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ykt-kpi-card.is-asset .ykt-kpi-value {
+  margin-top: 4px;
+  font-size: 13.5px;
+  letter-spacing: -0.03em;
+}
+
+/* A股涨跌语义色：正红 / 负绿 / 零值与缺失严格中性灰 */
+.ykt-kpi-value.positive,
+.ykt-period-value.positive {
+  color: #dc2626;
+}
+
+.ykt-kpi-value.negative,
+.ykt-period-value.negative {
+  color: #16a34a;
+}
+
+.ykt-kpi-value.flat {
+  color: #475569;
+}
+
+.ykt-period-value.flat {
+  color: #64748b;
+}
+
+/* 总资产卡片底部：仓位比例 + 微型进度条 */
+.ykt-kpi-pos {
+  margin-top: auto;
+  padding-top: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ykt-kpi-pos-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.ykt-kpi-pos-text {
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ykt-kpi-pos-bar {
+  height: 3.5px;
+  width: 100%;
+  background: #e2e8f0;
+  border-radius: 9999px;
+  overflow: hidden;
+}
+
+.ykt-kpi-pos-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, var(--theme-primary-light, #60a5fa), var(--theme-primary, #1a73e8));
+  transition: width 0.28s ease;
+}
+
+/* 窄宽度（320px 侧栏）与宽尺寸（410px+ 侧栏）精细字号微调 */
+@container (max-width: 285px) {
+  .ykt-summary-hero-grid {
+    gap: 5px;
+  }
+
+  .ykt-kpi-card {
+    padding: 7px 6px 6px;
+  }
+
+  .ykt-kpi-label {
+    font-size: 10.5px;
+  }
+
+  .ykt-kpi-value {
+    font-size: 14px;
+  }
+
+  .ykt-kpi-card.is-asset .ykt-kpi-value {
+    font-size: 12.5px;
+  }
+}
+
+@container (min-width: 375px) {
+  .ykt-kpi-value {
+    font-size: 17px;
+  }
+
+  .ykt-kpi-card.is-asset .ykt-kpi-value {
+    font-size: 15.5px;
+  }
+}
+
+/* ============================================
+   多周期收益横条 (近一周 | 近一月 | 近一年)
+   ============================================ */
+
+.ykt-summary-periods {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  background: #ffffff;
+  border: 1px solid #e6ebf3;
+  border-radius: 9px;
+  padding: 6px 2px;
+}
+
+.ykt-period-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 0 4px;
+  min-width: 0;
+}
+
+.ykt-period-item + .ykt-period-item::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 16%;
+  bottom: 16%;
+  width: 1px;
+  background: #e2e8f0;
+}
+
+.ykt-period-label {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: #64748b;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.ykt-period-value {
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ============================================
+   底部量化风控与活跃度指标栏
+   ============================================ */
+
+.ykt-summary-quant-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 1px 1px 0;
+}
+
+.ykt-quant-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ykt-quant-chip-icon {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+  color: #64748b;
+}
+
+.ykt-quant-chip.is-winrate .ykt-quant-chip-icon {
+  color: #d97706;
+}
+
+.ykt-quant-chip.is-drawdown .ykt-quant-chip-icon {
+  color: #64748b;
+}
+
+.ykt-quant-chip.is-trades .ykt-quant-chip-icon {
+  color: var(--theme-primary, #1a73e8);
+}
+
+.ykt-quant-chip.is-available .ykt-quant-chip-icon {
+  color: #0d9488;
+}
