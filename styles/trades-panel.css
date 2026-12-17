@@ -1,0 +1,663 @@
+/* ============================================
+   有看投锦囊监控 - 交易记录时间线与智能折叠摘要样式
+   (styles/trades-panel.css)
+   ============================================ */
+
+.ykt-trades-section {
+  display: flex;
+  flex-direction: column;
+}
+
+/* 顶部标题与计数分段切换栏 */
+.ykt-trades-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.ykt-trades-header .ykt-section-title {
+  margin-bottom: 0;
+}
+
+.ykt-trades-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--ykt-bg-subtle, #f1f5f9);
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid rgba(226, 232, 240, 0.8);
+}
+
+.ykt-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--ykt-text-secondary, #64748b);
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.ykt-tab-btn:hover {
+  color: var(--ykt-text-primary, #0f172a);
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.ykt-tab-btn.active {
+  background: var(--ykt-surface, #ffffff);
+  color: var(--ykt-text-primary, #0f172a);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 0 0 1px rgba(15, 23, 42, 0.03);
+}
+
+.ykt-tab-btn .tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 15px;
+  padding: 0 4.5px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  background: #e2e8f0;
+  color: #475569;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.ykt-tab-btn.active .tab-count {
+  background: #f1f5f9;
+  color: #334155;
+}
+
+.ykt-tab-btn .tab-count.is-hot {
+  background: #fee2e2;
+  color: #dc2626;
+}
+
+.ykt-tab-btn.active .tab-count.is-hot {
+  background: #ef4444;
+  color: #ffffff;
+}
+
+/* ============================================
+   智能折叠态摘要条 (.ykt-trades-summary)
+   ============================================ */
+
+.ykt-trades-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 34px;
+  padding: 6px 11px;
+  border-radius: 9px;
+  background: var(--ykt-surface-muted, #f8fafc);
+  border: 1px solid var(--ykt-border, #e2e8f0);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+/* 今日有调仓：左侧暖红高亮边与微暖底色提示 */
+.ykt-trades-summary.has-trades {
+  border-color: rgba(252, 165, 165, 0.65);
+  border-left: 3px solid #ef4444;
+  padding-left: 9px;
+  background: linear-gradient(90deg, rgba(254, 242, 242, 0.78) 0%, rgba(255, 251, 251, 0.9) 42%, #ffffff 100%);
+}
+
+.ykt-trades-summary.has-trades:hover {
+  border-color: #f87171;
+  border-left-color: #dc2626;
+  background: linear-gradient(90deg, rgba(254, 226, 226, 0.68) 0%, #fffdfd 48%, #f8fafc 100%);
+  box-shadow: 0 2px 6px rgba(239, 68, 68, 0.08);
+}
+
+/* 今日无调仓：安静低干扰中性灰蓝条 */
+.ykt-trades-summary.is-empty {
+  background: #f8fafc;
+  border-color: #e5eaf1;
+}
+
+.ykt-trades-summary.is-empty:hover {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+.ykt-trades-summary-content {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 5px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+.trades-summary-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #ef4444;
+  box-shadow: 0 0 0 2.5px rgba(239, 68, 68, 0.16);
+  flex-shrink: 0;
+}
+
+.trades-summary-prefix {
+  color: #475569;
+  font-weight: 600;
+  font-size: 11.5px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.trades-summary-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.trades-summary-buy {
+  color: #dc2626;
+  background: rgba(239, 68, 68, 0.1);
+}
+
+.trades-summary-sell {
+  color: #059669;
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.trades-summary-neutral {
+  color: #475569;
+  background: #e2e8f0;
+}
+
+.trades-summary-sep {
+  color: #cbd5e1;
+}
+
+/* 最新一笔交易行内预览（窄栏下优雅省略号截断） */
+.trades-summary-latest {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: #475569;
+  margin-left: 1px;
+}
+
+.trades-summary-latest-time {
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
+}
+
+.trades-summary-latest-action {
+  font-weight: 600;
+}
+
+.trades-summary-latest-action.is-buy {
+  color: #dc2626;
+}
+
+.trades-summary-latest-action.is-sell {
+  color: #059669;
+}
+
+.trades-summary-latest-action.is-close {
+  color: #475569;
+}
+
+.trades-summary-latest-stock {
+  color: #1e293b;
+  font-weight: 500;
+}
+
+.trades-summary-empty {
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 500;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.trades-summary-recent-hint {
+  margin-left: auto;
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ykt-trades-summary:hover .trades-summary-recent-hint {
+  color: #64748b;
+}
+
+.ykt-trades-summary-chevron {
+  width: 14px;
+  height: 14px;
+  color: #94a3b8;
+  flex-shrink: 0;
+  transition: color 0.15s ease, transform 0.15s ease;
+}
+
+.ykt-trades-summary:hover .ykt-trades-summary-chevron {
+  color: #475569;
+  transform: translateY(1px);
+}
+
+/* ============================================
+   交易信号卡片列表 & 四态卡片 (.ykt-trade-card)
+   ============================================ */
+
+.ykt-trades-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ykt-trade-card {
+  position: relative;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-left-width: 3px;
+  border-radius: 10px;
+  padding: 9px 11px;
+  cursor: pointer;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+}
+
+.ykt-trade-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.06);
+}
+
+/* 1. open (建仓/买入)：鲜明红左边框 + 实心醒目红标 */
+.ykt-trade-card.is-open {
+  border-left-color: #ef4444;
+  background: linear-gradient(90deg, rgba(254, 226, 226, 0.45) 0%, #ffffff 44%);
+}
+
+.ykt-trade-card.is-open:hover {
+  border-color: #fca5a5;
+  border-left-color: #ef4444;
+}
+
+/* 2. add (加仓)：柔和珊瑚红左边框 + 浅红底色标 */
+.ykt-trade-card.is-add {
+  border-left-color: #f87171;
+  background: linear-gradient(90deg, rgba(254, 242, 242, 0.65) 0%, #ffffff 42%);
+}
+
+.ykt-trade-card.is-add:hover {
+  border-color: #fecaca;
+  border-left-color: #f87171;
+}
+
+/* 3. reduce (减仓)：翠绿左边框 + 浅绿底色标 */
+.ykt-trade-card.is-reduce {
+  border-left-color: #10b981;
+  background: linear-gradient(90deg, rgba(236, 253, 245, 0.72) 0%, #ffffff 42%);
+}
+
+.ykt-trade-card.is-reduce:hover {
+  border-color: #a7f3d0;
+  border-left-color: #10b981;
+}
+
+/* 4. close (清仓)：沉稳岩石灰左边框 + 深板岩色徽标 */
+.ykt-trade-card.is-close {
+  border-left-color: #64748b;
+  background: linear-gradient(90deg, #f1f5f9 0%, #f8fafc 55%, #ffffff 100%);
+}
+
+.ykt-trade-card.is-close:hover {
+  border-color: #cbd5e1;
+  border-left-color: #475569;
+}
+
+.ykt-trade-card.is-other {
+  border-left-color: #94a3b8;
+  background: #ffffff;
+}
+
+/* 卡片第一行：动作徽标 + 仓位变化胶囊 + 行业标签 | 时间戳 */
+.ykt-trade-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ykt-trade-bottom {
+  margin-top: 6px;
+}
+
+.ykt-trade-left {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+/* 交易动作徽标 */
+.ykt-trade-type {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+  font-size: 11px;
+  line-height: 1.25;
+  padding: 2px 7px;
+  border-radius: 5px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.ykt-trade-card.is-open .ykt-trade-type {
+  color: #ffffff;
+  background: #ef4444;
+  box-shadow: 0 1px 2px rgba(239, 68, 68, 0.22);
+}
+
+.ykt-trade-card.is-add .ykt-trade-type {
+  color: #dc2626;
+  background: #fee2e2;
+  border: 1px solid rgba(248, 113, 113, 0.32);
+  padding: 1px 6px;
+}
+
+.ykt-trade-card.is-reduce .ykt-trade-type {
+  color: #059669;
+  background: #dcfce7;
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  padding: 1px 6px;
+}
+
+.ykt-trade-card.is-close .ykt-trade-type {
+  color: #f8fafc;
+  background: #475569;
+}
+
+.ykt-trade-card.is-other .ykt-trade-type {
+  color: #475569;
+  background: #e2e8f0;
+}
+
+/* 仓位权重变化胶囊 (beforeScale -> afterScale) */
+.ykt-trade-scale-delta {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1.5px 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  background: rgba(241, 245, 249, 0.9);
+  border: 1px solid #e2e8f0;
+  color: #475569;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.ykt-trade-scale-delta .scale-from {
+  color: #64748b;
+  font-weight: 500;
+}
+
+.ykt-trade-scale-delta .scale-arrow {
+  color: #94a3b8;
+  font-size: 10.5px;
+  line-height: 1;
+}
+
+.ykt-trade-scale-delta .scale-to {
+  font-weight: 700;
+  color: #334155;
+}
+
+.ykt-trade-scale-delta.is-open,
+.ykt-trade-scale-delta.is-add {
+  background: rgba(254, 242, 242, 0.85);
+  border-color: rgba(252, 165, 165, 0.55);
+}
+
+.ykt-trade-scale-delta.is-open .scale-to,
+.ykt-trade-scale-delta.is-add .scale-to {
+  color: #dc2626;
+}
+
+.ykt-trade-scale-delta.is-reduce {
+  background: rgba(236, 253, 245, 0.85);
+  border-color: rgba(110, 231, 183, 0.6);
+}
+
+.ykt-trade-scale-delta.is-reduce .scale-to {
+  color: #059669;
+}
+
+.ykt-trade-scale-delta.is-close {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+.ykt-trade-scale-delta.is-close .scale-to {
+  color: #475569;
+}
+
+/* 行业胶囊 */
+.ykt-trade-industry {
+  font-size: 10.5px;
+  line-height: 1.3;
+  color: #64748b;
+  background: #f1f5f9;
+  padding: 1.5px 5.5px;
+  border-radius: 4px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 右侧时间戳与最近模式下的今日标识 */
+.ykt-trade-time-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.ykt-trade-today-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 4.5px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: #dc2626;
+  background: #fef2f2;
+  border: 1px solid rgba(239, 68, 68, 0.22);
+  white-space: nowrap;
+}
+
+.ykt-trade-today-tag .today-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: #ef4444;
+  flex-shrink: 0;
+}
+
+.ykt-trade-time {
+  font-size: 11px;
+  color: #94a3b8;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* 卡片第二行：股票名 + 代码 | 委托/成交价 + 落袋盈亏 */
+.ykt-trade-stock {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.ykt-trade-stock-name {
+  font-weight: 600;
+  font-size: 13px;
+  color: #0f172a;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ykt-trade-card.is-close .ykt-trade-stock-name {
+  color: #334155;
+}
+
+.ykt-trade-stock-code {
+  font-size: 11px;
+  color: #94a3b8;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.ykt-trade-price-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ykt-trade-price {
+  font-size: 13px;
+  font-weight: 700;
+  color: #1e293b;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ykt-trade-card.is-close .ykt-trade-price {
+  color: #475569;
+}
+
+/* 减仓/清仓已实现盈亏胶囊 */
+.ykt-trade-pl {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5.5px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+
+.ykt-trade-pl.is-profit {
+  color: #dc2626;
+  background: #fef2f2;
+  border-color: rgba(239, 68, 68, 0.22);
+}
+
+.ykt-trade-pl.is-loss {
+  color: #059669;
+  background: #ecfdf5;
+  border-color: rgba(16, 185, 129, 0.25);
+}
+
+.ykt-trade-pl.is-flat {
+  color: #64748b;
+  background: #f1f5f9;
+  border-color: #e2e8f0;
+}
+
+/* 展开态无记录占位 */
+.ykt-trades-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 9px;
+  background: #f8fafc;
+  border: 1px dashed #e2e8f0;
+  color: #94a3b8;
+  font-size: 12px;
+}
+
+.ykt-trades-empty-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #94a3b8;
+}
+
+.ykt-trades-empty-icon {
+  width: 14px;
+  height: 14px;
+  color: #cbd5e1;
+  flex-shrink: 0;
+}
+
+.ykt-trades-empty-switch {
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #475569;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.ykt-trades-empty-switch:hover {
+  border-color: #cbd5e1;
+  background: #f1f5f9;
+  color: #0f172a;
+}
