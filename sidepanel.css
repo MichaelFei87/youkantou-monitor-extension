@@ -1,1342 +1,179 @@
 /* ============================================
-   有看投锦囊监控 - 侧边栏样式
+   有看投锦囊监控 - 侧边栏共享布局与模块粘合样式
+   (sidepanel.css)
    ============================================ */
 
-:root {
-  --theme-primary: #1a73e8;
-  --theme-primary-light: #93c5fd;
-  --theme-primary-dark: #1557b0;
-  --theme-bg-start: #f0f6ff;
-  --theme-bg-end: #e3eeff;
-  --theme-border: #bfdbfe;
-  --theme-text: #1a73e8;
-  --theme-text-light: #3b82f6;
-  --theme-btn-bg: rgba(26, 115, 232, 0.1);
-  --theme-btn-hover: rgba(26, 115, 232, 0.16);
-}
-
-[data-theme="blue"] {
-  --theme-primary: #1a73e8;
-  --theme-primary-light: #93c5fd;
-  --theme-primary-dark: #1557b0;
-  --theme-bg-start: #f0f6ff;
-  --theme-bg-end: #e3eeff;
-  --theme-border: #bfdbfe;
-  --theme-text: #1a73e8;
-  --theme-text-light: #3b82f6;
-  --theme-btn-bg: rgba(26, 115, 232, 0.1);
-  --theme-btn-hover: rgba(26, 115, 232, 0.16);
-}
-
-[data-theme="purple"] {
-  --theme-primary: #7c3aed;
-  --theme-primary-light: #c4b5fd;
-  --theme-primary-dark: #6d28d9;
-  --theme-bg-start: #f5f3ff;
-  --theme-bg-end: #ede9fe;
-  --theme-border: #ddd6fe;
-  --theme-text: #7c3aed;
-  --theme-text-light: #8b5cf6;
-  --theme-btn-bg: rgba(124, 58, 237, 0.1);
-  --theme-btn-hover: rgba(124, 58, 237, 0.16);
-}
-
-[data-theme="green"] {
-  --theme-primary: #059669;
-  --theme-primary-light: #6ee7b7;
-  --theme-primary-dark: #047857;
-  --theme-bg-start: #ecfdf5;
-  --theme-bg-end: #d1fae5;
-  --theme-border: #a7f3d0;
-  --theme-text: #059669;
-  --theme-text-light: #10b981;
-  --theme-btn-bg: rgba(5, 150, 105, 0.1);
-  --theme-btn-hover: rgba(5, 150, 105, 0.16);
-}
-
-[data-theme="orange"] {
-  --theme-primary: #ea580c;
-  --theme-primary-light: #fdba74;
-  --theme-primary-dark: #c2410c;
-  --theme-bg-start: #fff7ed;
-  --theme-bg-end: #ffedd5;
-  --theme-border: #fed7aa;
-  --theme-text: #ea580c;
-  --theme-text-light: #f97316;
-  --theme-btn-bg: rgba(234, 88, 12, 0.1);
-  --theme-btn-hover: rgba(234, 88, 12, 0.16);
-}
-
-[data-theme="teal"] {
-  --theme-primary: #0891b2;
-  --theme-primary-light: #67e8f9;
-  --theme-primary-dark: #0e7490;
-  --theme-bg-start: #ecfeff;
-  --theme-bg-end: #cffafe;
-  --theme-border: #a5f3fc;
-  --theme-text: #0891b2;
-  --theme-text-light: #06b6d4;
-  --theme-btn-bg: rgba(8, 145, 178, 0.1);
-  --theme-btn-hover: rgba(8, 145, 178, 0.16);
-}
-
-/* ============================================
-   基础与滚动条
-   ============================================ */
-
-.ykt-root {
-  background: #f4f6fa;
-  color: #1e293b;
-  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  -webkit-font-smoothing: antialiased;
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; transform: translateY(-6px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-@keyframes shimmer {
-  0% { background-position: -200% 0; }
-  100% { background-position: 200% 0; }
-}
-
-@keyframes statusPulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.45; transform: scale(0.88); }
-}
-
-.animate-fade-in {
-  animation: fadeIn 0.22s ease-out;
-}
-
-.spin {
-  animation: spin 0.9s linear infinite;
-  display: inline-block;
-}
-
-::-webkit-scrollbar {
-  width: 5px;
-}
-
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
-  border-radius: 9999px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
-}
-
-/* ============================================
-   顶部控制栏
-   ============================================ */
-
-.ykt-topbar {
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(8px);
-  border-bottom: 1px solid #e5eaf2;
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.ykt-topbar-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.ykt-status-group {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex: 1;
-}
-
-.ykt-controls-right {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-/* 开关按钮 */
-.ykt-switch {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.ykt-switch input {
-  position: absolute;
-  opacity: 0;
-  width: 1px;
-  height: 1px;
-}
-
-.ykt-switch-track {
-  display: inline-block;
-  width: 38px;
-  height: 22px;
-  background: #cbd5e1;
-  border-radius: 9999px;
-  position: relative;
-  transition: background 0.2s ease;
-}
-
-.ykt-switch-track::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 18px;
-  height: 18px;
-  background: white;
-  border-radius: 50%;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.2);
-  transition: transform 0.2s ease;
-}
-
-.ykt-switch input:checked + .ykt-switch-track {
-  background: var(--theme-primary);
-}
-
-.ykt-switch input:checked + .ykt-switch-track::after {
-  transform: translateX(16px);
-}
-
-/* 状态胶囊 */
-.ykt-status-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1;
-  padding: 5px 9px;
-  border-radius: 9999px;
-  min-width: 0;
-  max-width: 100%;
-  transition: all 0.18s ease;
-}
-
-.ykt-status-pill #statusText {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.ykt-status-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.ykt-status-pill.active {
-  color: #0f766e;
-  background: #f0fdfa;
-  border: 1px solid #ccfbf1;
-}
-
-.ykt-status-pill.active .ykt-status-dot {
-  background: #10b981;
-}
-
-.ykt-status-pill.paused {
-  color: #64748b;
-  background: #f1f5f9;
-  border: 1px solid #e2e8f0;
-}
-
-.ykt-status-pill.paused .ykt-status-dot {
-  background: #94a3b8;
-}
-
-.ykt-status-pill.standby {
-  color: #475569;
-  background: #eef2f7;
-  border: 1px solid #dbe3ee;
-}
-
-.ykt-status-pill.standby .ykt-status-dot {
-  background: #64748b;
-}
-
-.ykt-status-pill.refreshing {
-  color: #c2410c;
-  background: #fff7ed;
-  border: 1px solid #fed7aa;
-}
-
-.ykt-status-pill.refreshing .ykt-status-dot {
-  background: #f97316;
-  animation: statusPulse 1s ease-in-out infinite;
-}
-
-.ykt-status-pill.warning {
-  color: #b91c1c;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-}
-
-.ykt-status-pill.warning .ykt-status-dot {
-  background: #ef4444;
-}
-
-/* 轮询下拉框与顶部刷新按钮 */
-.ykt-select {
-  appearance: none;
-  height: 30px;
-  background-color: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  padding: 0 26px 0 10px;
-  font-size: 12px;
-  font-weight: 500;
-  color: #475569;
-  cursor: pointer;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%2394a3b8'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M19 9l-7 7-7-7'%3E%3C/path%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 7px center;
-  background-size: 14px;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
-}
-
-.ykt-select:hover {
-  background-color: #ffffff;
-  border-color: #cbd5e1;
-}
-
-.ykt-select:focus {
-  outline: none;
-  background-color: #ffffff;
-  border-color: var(--theme-primary);
-}
-
-.ykt-top-icon-btn {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
-  color: #475569;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.ykt-top-icon-btn:hover {
-  background: #ffffff;
-  color: var(--theme-primary);
-  border-color: var(--theme-border);
-}
-
-.ykt-top-icon-btn:active {
-  transform: scale(0.95);
-}
-
-/* 一体化添加栏 */
-.ykt-add-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.ykt-add-input {
-  flex: 1;
-  min-width: 0;
-  height: 34px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 9px;
-  padding: 0 11px;
-  font-size: 12.5px;
-  color: #1e293b;
-  transition: all 0.15s ease;
-}
-
-.ykt-add-input::placeholder {
-  color: #94a3b8;
-}
-
-.ykt-add-input:focus {
-  outline: none;
-  background: #ffffff;
-  border-color: var(--theme-primary);
-  box-shadow: 0 0 0 3px var(--theme-btn-bg);
-}
-
-.ykt-add-btn {
-  width: 34px;
-  height: 34px;
-  background: var(--theme-primary);
-  color: white;
-  border: none;
-  border-radius: 9px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background-color 0.15s ease, transform 0.12s ease;
-}
-
-.ykt-add-btn:hover:not(:disabled) {
-  background: var(--theme-primary-dark);
-}
-
-.ykt-add-btn:active:not(:disabled) {
-  transform: scale(0.95);
-}
-
-.ykt-add-btn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.ykt-add-btn svg {
-  width: 15px;
-  height: 15px;
-}
-
-.ykt-inline-alert {
-  font-size: 12px;
-  color: #dc2626;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  border-radius: 8px;
-  padding: 6px 10px;
-}
-
-.ykt-inline-alert.hidden {
-  display: none;
-}
-
-/* ============================================
-   主区域与空状态
-   ============================================ */
-
-.ykt-main {
-  padding: 12px;
-}
-
-.ykt-empty-hero {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  padding: 56px 20px;
-}
-
-.ykt-empty-hero.hidden {
-  display: none;
-}
-
-.ykt-empty-icon {
-  width: 48px;
-  height: 48px;
-  border-radius: 14px;
-  background: var(--theme-bg-start);
-  color: var(--theme-primary);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: 14px;
-}
-
-.ykt-empty-icon svg {
-  width: 24px;
-  height: 24px;
-}
-
-.ykt-empty-hero h3 {
-  font-size: 15px;
-  font-weight: 600;
-  color: #334155;
-  margin: 0 0 6px;
-}
-
-.ykt-empty-hero p {
-  font-size: 12.5px;
-  color: #94a3b8;
-  margin: 0;
-}
-
-/* ============================================
-   锦囊卡片与头部
-   ============================================ */
-
-.jinnang-section {
-  background: #ffffff;
-  border: 1px solid #e4e9f1;
-  border-radius: 14px;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
-  overflow: hidden;
-  margin-bottom: 12px;
-  transition: box-shadow 0.2s ease, border-color 0.2s ease;
-}
-
-.jinnang-section:hover {
-  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.07);
-}
-
-.ykt-jinnang-header {
-  padding: 10px 12px;
-  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
-  border-bottom: 1px solid #e8edf4;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  cursor: pointer;
-  user-select: none;
-}
-
-.ykt-jinnang-title-row {
-  display: flex;
-  align-items: center;
-  flex: 1;
-  min-width: 0;
-}
-
-.ykt-jinnang-title-row h3 {
-  font-size: 14px;
-  font-weight: 600;
-  color: #0f172a;
-  line-height: 1.35;
-  margin: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
-  transition: color 0.15s ease;
-}
-
-.ykt-jinnang-title-row h3:hover {
-  color: #334155;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.ykt-jinnang-actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  flex-shrink: 0;
-}
-
-.ykt-icon-btn {
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: #64748b;
-  background: transparent;
-  border: none;
-  cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
-}
-
-.ykt-icon-btn:hover {
-  background: #edf2f7;
-  color: #0f172a;
-}
-
-.ykt-icon-btn.delete-btn {
-  color: #94a3b8;
-}
-
-.ykt-icon-btn.delete-btn:hover {
-  background: rgba(239, 68, 68, 0.12);
-  color: #dc2626;
-}
-
-.ykt-icon-btn:active {
-  transform: scale(0.92);
-}
-
-.ykt-icon-btn svg {
-  width: 15px;
-  height: 15px;
-}
-
-.ykt-jinnang-content {
-  padding: 14px;
-  display: none;
-}
-
-.ykt-jinnang-content.expanded {
-  display: block;
-}
-
+/* 面板内部通用分块间距 */
 .ykt-block {
-  margin-bottom: 14px;
+  margin-bottom: 13px;
 }
 
-/* ============================================
-   区块标题与分段切换
-   ============================================ */
+.ykt-block:last-child {
+  margin-bottom: 0;
+}
 
+/* 区块统一标题与竖向强调条 */
 .ykt-section-title {
   font-size: 12.5px;
   font-weight: 600;
-  color: #334155;
+  color: #1e293b;
   line-height: 1.3;
   letter-spacing: 0.01em;
-  margin-bottom: 9px;
+  margin-bottom: 8px;
   display: flex;
   align-items: center;
   gap: 7px;
 }
 
 .ykt-section-title::before {
-  content: '';
+  content: "";
   width: 3px;
   height: 12px;
   border-radius: 9999px;
-  background: #475569;
+  background: var(--theme-primary, #334155);
   flex-shrink: 0;
 }
 
 .ykt-section-stats {
   font-size: 11.5px;
   font-weight: 500;
-  color: #94a3b8;
+  color: var(--ykt-text-muted, #94a3b8);
   font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
 }
 
-.ykt-trades-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 8px;
-}
-
-.ykt-trades-header .ykt-section-title {
-  margin-bottom: 0;
-}
-
-.ykt-trades-tabs {
-  display: inline-flex;
-  gap: 2px;
-  background: #f1f5f9;
-  padding: 2px;
-  border-radius: 7px;
-}
-
-.ykt-tab-btn {
-  padding: 3px 10px;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: #64748b;
-  background: transparent;
-  border: none;
-  border-radius: 5px;
-  cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease;
-}
-
-.ykt-tab-btn:hover {
-  color: #0f172a;
-}
-
-.ykt-tab-btn.active {
-  background: #ffffff;
-  color: #0f172a;
-  font-weight: 600;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
-}
-
-/* 交易记录折叠态摘要条 */
-.ykt-trades-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 11px;
-  border-radius: 8px;
-  background: #f8fafc;
-  border: 1px solid #e5eaf1;
-  cursor: pointer;
-  user-select: none;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
-}
-
-.ykt-trades-summary:hover {
-  background: #f1f5f9;
-  border-color: #cbd5e1;
-}
-
-.ykt-trades-summary-content {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
+/* 面板内通用细虚线空数据容器 */
+.ykt-empty-state {
+  text-align: center;
+  padding: 16px 12px;
+  color: var(--ykt-text-muted, #94a3b8);
   font-size: 12px;
-  line-height: 1.3;
-  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+  background: var(--ykt-surface-subtle, #f8fafc);
+  border-radius: var(--ykt-radius-md, 9px);
+  border: 1px dashed var(--ykt-border, #e2e8f0);
 }
 
-.trades-summary-empty {
-  color: #94a3b8;
-}
-
-.trades-summary-prefix {
-  color: #64748b;
-  font-weight: 500;
-  margin-right: 2px;
-}
-
-.trades-summary-buy {
-  color: #dc2626;
-  font-weight: 600;
-}
-
-.trades-summary-sell {
-  color: #16a34a;
-  font-weight: 600;
-}
-
-.trades-summary-neutral {
-  color: #475569;
-  font-weight: 600;
-}
-
-.trades-summary-sep {
-  color: #cbd5e1;
-}
-
-.ykt-trades-summary-chevron {
-  width: 14px;
-  height: 14px;
-  color: #94a3b8;
-  flex-shrink: 0;
-  transition: color 0.15s ease;
-}
-
-.ykt-trades-summary:hover .ykt-trades-summary-chevron {
-  color: #64748b;
+/* 保留交易面板空态的横向双端对齐布局 */
+.ykt-trades-empty.ykt-empty-state {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-align: left;
+  padding: 12px 14px;
 }
 
 /* ============================================
-   锦囊概览 Summary
+   筛选无结果居中状态 (#filterEmptyState)
    ============================================ */
 
-.ykt-summary-section {
-  background: #f8fafc;
-  border: 1px solid #e5eaf1;
-  border-radius: 11px;
-  padding: 12px;
+.ykt-filter-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 40px 20px;
+  margin: 8px 2px;
+  background: var(--ykt-surface, #ffffff);
+  border: 1px dashed var(--ykt-border-strong, #cbd5e1);
+  border-radius: var(--ykt-radius-xl, 14px);
+  animation: fadeIn 0.2s var(--ykt-ease, ease-out);
 }
 
-.ykt-summary-row {
+.ykt-filter-empty.hidden {
+  display: none;
+}
+
+.ykt-filter-empty-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: var(--ykt-radius-lg, 12px);
+  background: var(--ykt-surface-muted, #f1f5f9);
+  border: 1px solid var(--ykt-border, #e2e8f0);
+  color: var(--ykt-text-tertiary, #64748b);
   display: flex;
   align-items: center;
-  justify-content: space-around;
+  justify-content: center;
   margin-bottom: 10px;
+  box-shadow: var(--ykt-shadow-xs, 0 1px 2px rgba(15, 23, 42, 0.04));
 }
 
-.ykt-summary-divider {
-  width: 1px;
-  height: 26px;
-  background: #e2e8f0;
+.ykt-filter-empty-icon svg {
+  width: 20px;
+  height: 20px;
 }
 
-.ykt-summary-item {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  flex: 1;
-  gap: 3px;
+.ykt-filter-empty-text {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ykt-text-secondary, #475569);
+  margin: 0 0 12px;
 }
 
-.ykt-summary-label {
-  font-size: 11px;
-  color: #64748b;
-}
-
-.ykt-summary-value {
-  font-size: 15px;
-  font-weight: 700;
-  color: #0f172a;
-  font-variant-numeric: tabular-nums;
-}
-
-.ykt-summary-value.positive {
-  color: #dc2626;
-}
-
-.ykt-summary-value.negative {
-  color: #16a34a;
-}
-
-.ykt-summary-yields {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  background: rgba(255, 255, 255, 0.78);
-  border-radius: 8px;
-  padding: 6px 2px;
-}
-
-.ykt-yield-item {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  position: relative;
-}
-
-.ykt-yield-item + .ykt-yield-item::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 18%;
-  bottom: 18%;
-  width: 1px;
-  background: rgba(203, 213, 225, 0.65);
-}
-
-.ykt-yield-label {
-  font-size: 10px;
-  color: #94a3b8;
-}
-
-.ykt-yield-value {
+.ykt-filter-reset-btn {
+  height: 30px;
+  padding: 0 14px;
+  border-radius: var(--ykt-radius-pill, 9999px);
+  border: 1px solid var(--ykt-border-strong, #cbd5e1);
+  background: var(--ykt-surface-subtle, #f8fafc);
+  color: var(--ykt-text-primary, #0f172a);
   font-size: 12px;
   font-weight: 600;
-  color: #475569;
-  font-variant-numeric: tabular-nums;
-}
-
-.ykt-yield-value.positive {
-  color: #dc2626;
-}
-
-.ykt-yield-value.negative {
-  color: #16a34a;
-}
-
-/* ============================================
-   持仓卡片（在持高光立体卡片 vs 已清仓虚线灰底横条）
-   ============================================ */
-
-.ykt-positions-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 8px;
-}
-
-.ykt-position-card.active-holding {
-  position: relative;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 10px;
-  padding: 10px 11px;
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
-}
-
-/* 盈利持仓卡片 - 红色语义边框与微暖渐变 */
-.ykt-position-card.active-holding.is-profit {
-  background: linear-gradient(180deg, #fff5f5 0%, #ffffff 52%);
-  border-color: #fca5a5;
-}
-
-.ykt-position-card.active-holding.is-profit:hover {
-  transform: translateY(-1px);
-  border-color: #ef4444;
-  box-shadow: 0 4px 12px rgba(239, 68, 68, 0.1);
-}
-
-/* 亏损持仓卡片 - 绿色语义边框与微冷薄荷渐变 */
-.ykt-position-card.active-holding.is-loss {
-  background: linear-gradient(180deg, #f2fdf6 0%, #ffffff 52%);
-  border-color: #86efac;
-}
-
-.ykt-position-card.active-holding.is-loss:hover {
-  transform: translateY(-1px);
-  border-color: #10b981;
-  box-shadow: 0 4px 12px rgba(16, 185, 129, 0.1);
-}
-
-/* 平盘持仓卡片 (0.00%) - 中性灰阶 */
-.ykt-position-card.active-holding.is-flat:hover {
-  transform: translateY(-1px);
-  border-color: #94a3b8;
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
-}
-
-.ykt-position-card .position-card-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 6px;
-  margin-bottom: 8px;
-}
-
-.ykt-position-card .stock-meta {
-  flex: 1;
-  min-width: 0;
-}
-
-.ykt-position-card .stock-name-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 3px 4px;
-  margin-bottom: 2px;
-  min-width: 0;
-}
-
-.ykt-position-card.active-holding .stock-name {
-  font-weight: 700;
-  font-size: 13.5px;
-  color: #0f172a;
-  line-height: 1.3;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 100%;
-}
-
-.ykt-position-card .stock-code {
-  font-size: 10.5px;
-  color: #64748b;
-  line-height: 1.25;
-  font-variant-numeric: tabular-nums;
-}
-
-/* 新建仓标识 - 天蓝色 */
-.new-position-tag {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 10px;
-  line-height: 1.2;
-  font-weight: 600;
-  color: #0284c7;
-  background: linear-gradient(135deg, #e0f2fe 0%, #bae6fd 100%);
-  border: 1px solid #7dd3fc;
-  border-radius: 9999px;
-  padding: 1px 6px;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.ykt-position-card .card-top-right {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
-.ykt-position-card .cost-badge {
-  font-size: 9.5px;
-  padding: 3px 6px;
-  border-radius: 5px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-
-.ykt-position-card .cost-badge .price-grid {
-  display: grid;
-  grid-template-columns: auto auto;
-  gap: 1px 4px;
-  align-items: center;
-}
-
-.ykt-position-card .cost-badge .label {
-  opacity: 0.78;
-}
-
-.ykt-position-card .cost-badge .value {
-  font-weight: 600;
-  text-align: right;
-}
-
-.ykt-position-card .cost-badge.profit {
-  background: #fef2f2;
-  color: #dc2626;
-  border: 1px solid rgba(252, 165, 165, 0.55);
-}
-
-.ykt-position-card .cost-badge.loss {
-  background: #f0fdf4;
-  color: #16a34a;
-  border: 1px solid rgba(134, 239, 172, 0.6);
-}
-
-.ykt-position-card .cost-badge.flat {
-  background: #f1f5f9;
-  color: #475569;
-  border: 1px solid #cbd5e1;
-}
-
-.ykt-position-card .weight-bar {
-  height: 5px;
-  background: #edf2f7;
-  border-radius: 9999px;
-  overflow: hidden;
-  margin-bottom: 6px;
-}
-
-.ykt-position-card .weight-fill {
-  height: 100%;
-  background: linear-gradient(90deg, #cbd5e1, #94a3b8);
-  border-radius: 9999px;
-  transition: width 0.3s ease;
-}
-
-.ykt-position-card.active-holding.is-profit .weight-fill {
-  background: linear-gradient(90deg, #fca5a5, #ef4444);
-}
-
-.ykt-position-card.active-holding.is-loss .weight-fill {
-  background: linear-gradient(90deg, #86efac, #10b981);
-}
-
-.ykt-position-card .stats-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
-.ykt-position-card .weight-text {
-  color: #475569;
-  font-weight: 600;
-}
-
-.ykt-position-card .gain-loss {
-  font-weight: 700;
-}
-
-.ykt-position-card .gain-loss.positive {
-  color: #dc2626;
-}
-
-.ykt-position-card .gain-loss.negative {
-  color: #16a34a;
-}
-
-.ykt-position-card .gain-loss.flat {
-  color: #64748b;
-}
-
-/* ============================================
-   已清仓独立分区 - 紧凑凹陷虚线灰条（强视觉区分）
-   ============================================ */
-
-.ykt-cleared-section {
-  margin-top: 10px;
-}
-
-.ykt-cleared-divider {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 6px;
-  font-size: 11px;
-  font-weight: 500;
-  color: #94a3b8;
-}
-
-.ykt-cleared-divider::before,
-.ykt-cleared-divider::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background: #e2e8f0;
-}
-
-.ykt-cleared-list {
-  display: flex;
-  flex-direction: column;
   gap: 5px;
-}
-
-.ykt-position-card.cleared {
-  background: #eef2f6;
-  border: 1px dashed #cbd5e1;
-  border-radius: 8px;
-  padding: 6px 10px;
   cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
 }
 
-.ykt-position-card.cleared:hover {
-  background: #e5ebf2;
-  border-color: #94a3b8;
+.ykt-filter-reset-btn:hover {
+  background: var(--theme-bg-start, #f0f6ff);
+  border-color: var(--theme-border, #bfdbfe);
+  color: var(--theme-primary, #1a73e8);
 }
 
-.ykt-position-card.cleared .cleared-left {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  flex: 1;
+.ykt-filter-reset-btn:active {
+  transform: scale(0.97);
 }
 
-.ykt-position-card.cleared .stock-name {
-  font-size: 12px;
-  font-weight: 500;
-  color: #64748b;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.ykt-position-card.cleared .stock-code {
-  font-size: 10.5px;
-  color: #94a3b8;
-  flex-shrink: 0;
-}
-
-.ykt-position-card.cleared .cleared-right {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
-}
-
-.ykt-position-card.cleared .cleared-pnl-label {
-  font-size: 10.5px;
-  color: #94a3b8;
-}
-
-.ykt-position-card.cleared .gain-loss {
-  font-weight: 600;
-  opacity: 0.75;
-}
-
-.cleared-tag {
-  display: inline-flex;
-  align-items: center;
-  font-size: 9.5px;
-  line-height: 1.2;
-  color: #475569;
-  background: #dbe2ec;
-  border-radius: 4px;
-  padding: 1px 5px;
-  font-weight: 600;
-  white-space: nowrap;
-  flex-shrink: 0;
+.ykt-filter-reset-btn:focus-visible {
+  outline: none;
+  border-color: var(--theme-primary, #1a73e8);
+  box-shadow: 0 0 0 2px var(--theme-btn-bg, rgba(26, 115, 232, 0.12));
 }
 
 /* ============================================
-   交易记录卡片
+   单卡片后台刷新流光反馈（不覆盖拖拽态样式）
    ============================================ */
 
-.ykt-trades-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.jinnang-section.refreshing:not(.is-dragging) {
+  border-color: #fdba74;
+  box-shadow: 0 0 0 2px rgba(249, 115, 22, 0.1), 0 4px 12px rgba(249, 115, 22, 0.08);
 }
 
-.ykt-trade-card {
-  position: relative;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-left-width: 3px;
-  border-radius: 10px;
-  padding: 10px 12px;
-  cursor: pointer;
-  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
-}
-
-.ykt-trade-card:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.05);
-}
-
-.ykt-trade-card.buy {
-  border-left-color: #ef4444;
-  background: linear-gradient(90deg, rgba(254, 242, 242, 0.55) 0%, #ffffff 42%);
-}
-
-.ykt-trade-card.sell {
-  border-left-color: #10b981;
-  background: linear-gradient(90deg, rgba(240, 253, 244, 0.6) 0%, #ffffff 42%);
-}
-
-.ykt-trade-card.close {
-  border-left-color: #94a3b8;
-  background: #f8fafc;
-}
-
-.ykt-trade-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.ykt-trade-bottom {
-  margin-top: 6px;
-}
-
-.ykt-trade-left {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.ykt-trade-type {
-  font-weight: 600;
-  font-size: 11px;
-  line-height: 1.25;
-  padding: 2px 7px;
-  border-radius: 5px;
-  flex-shrink: 0;
-}
-
-.ykt-trade-card.buy .ykt-trade-type {
-  color: #dc2626;
-  background: #fee2e2;
-}
-
-.ykt-trade-card.sell .ykt-trade-type {
-  color: #15803d;
-  background: #dcfce7;
-}
-
-.ykt-trade-card.close .ykt-trade-type {
-  color: #475569;
-  background: #e2e8f0;
-}
-
-.ykt-trade-industry {
-  font-size: 10.5px;
-  color: #64748b;
-  background: #f1f5f9;
-  padding: 1px 6px;
-  border-radius: 4px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.ykt-trade-time {
-  font-size: 11px;
-  color: #94a3b8;
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-}
-
-.ykt-trade-stock {
-  font-weight: 600;
-  font-size: 13px;
-  color: #1e293b;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.ykt-trade-stock-code {
-  font-size: 11px;
-  color: #94a3b8;
-  font-weight: 400;
-  margin-left: 5px;
-  font-variant-numeric: tabular-nums;
-}
-
-.ykt-trade-price {
-  font-size: 13px;
-  font-weight: 600;
-  color: #334155;
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-}
-
-.ykt-empty-state {
-  text-align: center;
-  padding: 18px 12px;
-  color: #94a3b8;
-  font-size: 12px;
-  background: #f8fafc;
-  border-radius: 9px;
-  border: 1px dashed #e2e8f0;
-}
-
-/* ============================================
-   刷新中卡片高亮状态
-   ============================================ */
-
-.jinnang-section.refreshing {
-  position: relative;
-  border-color: #fb923c !important;
-  box-shadow: 0 0 0 2px rgba(249, 115, 22, 0.14), 0 4px 12px rgba(249, 115, 22, 0.12) !important;
-}
-
-.jinnang-section.refreshing::before {
-  content: '';
+.jinnang-section.refreshing:not(.is-dragging)::before {
+  content: "";
   position: absolute;
   inset: 0;
   background: linear-gradient(
     90deg,
     transparent 0%,
-    rgba(251, 146, 60, 0.1) 50%,
+    rgba(251, 146, 60, 0.08) 50%,
     transparent 100%
   );
   background-size: 200% 100%;
-  animation: shimmer 1.5s linear infinite;
+  animation: shimmer 1.6s linear infinite;
   pointer-events: none;
-  z-index: 10;
+  z-index: 6;
 }
 
-.jinnang-section.refreshing .ykt-jinnang-header {
-  background: linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%) !important;
-  border-bottom-color: #fed7aa !important;
-}
-
-.jinnang-section.refreshing .ykt-jinnang-header h3 {
-  color: #c2410c !important;
+.jinnang-section.refreshing:not(.is-dragging) .ykt-jinnang-header {
+  background: linear-gradient(180deg, #fffaf5 0%, #fff7ed 100%);
+  border-bottom-color: #fed7aa;
 }
 
 .jinnang-section.refreshing .ykt-section-title::before {
   background: linear-gradient(180deg, #ea580c 0%, #fb923c 100%);
-}
-
-.jinnang-section.refreshing .ykt-icon-btn:not(.delete-btn) {
-  color: #ea580c !important;
-}
-
-.jinnang-section.refreshing .ykt-icon-btn:not(.delete-btn):hover {
-  background: rgba(251, 146, 60, 0.18) !important;
 }

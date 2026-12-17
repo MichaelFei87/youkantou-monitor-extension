@@ -1,26 +1,24 @@
 // ============================================
-// 有看投锦囊监控 - Side Panel 逻辑
+// 有看投锦囊监控 - Side Panel 统一编排层
+// 负责协同 topbar / cardShell / summaryPanel / positionsPanel / tradesPanel
 // ============================================
 
 const DEFAULT_THEME = 'blue';
 
 const elements = {
-  globalToggle: document.getElementById('globalToggle'),
-  pollIntervalSelect: document.getElementById('pollIntervalSelect'),
-  statusBadge: document.getElementById('statusBadge'),
-  statusText: document.getElementById('statusText'),
-  refreshAllBtn: document.getElementById('refreshAllBtn'),
-  refreshAllIcon: document.getElementById('refreshAllIcon'),
-  jinNangInput: document.getElementById('jinNangInput'),
-  addJinNangBtn: document.getElementById('addJinNangBtn'),
-  errorMessage: document.getElementById('errorMessage'),
-  jinNangList: document.getElementById('jinNangList'),
+  topbarRoot: document.getElementById('topbarRoot'),
+  mainScroll: document.getElementById('mainScroll'),
   emptyState: document.getElementById('emptyState'),
+  filterEmptyState: document.getElementById('filterEmptyState'),
+  resetFilterBtn: document.getElementById('resetFilterBtn'),
+  jinNangList: document.getElementById('jinNangList'),
 };
 
-// 状态
-let currentData = {
+// 统一应用状态（供全部 5 个 UI 子模块共享读取与局部交互同步）
+const appState = {
+  dataHydrated: false,
   settings: { enabled: true, pollInterval: 1 },
+  theme: DEFAULT_THEME,
   jinNangList: [],
   positions: {},
   todayTrades: {},
@@ -28,37 +26,201 @@ let currentData = {
   summaries: {},
   fetchedAtMap: {},
   serverHealth: null,
+  refreshState: {
+    isRefreshing: false,
+    jinNangId: null,
+    jinNangName: null,
+    queueLength: 0,
+  },
+  collapsedJinNang: new Set(),
+  uiState: {
+    filterMode: 'all',
+    addDrawerOpen: false,
+    currentTabJinNangId: null,
+    pendingDeleteId: null,
+    positionSortBy: {},
+    clearedExpanded: {},
+    tradeViewMode: {},
+  },
 };
 
-let refreshState = {
-  isRefreshing: false,
-  jinNangId: null,
-  jinNangName: null,
-  queueLength: 0,
-};
-
-const collapsedJinNang = new Set();
 let collapsedStateHydrated = false;
-const tradeViewMode = {};
-let currentTheme = DEFAULT_THEME;
-let previousData = null;
+let previousData = null; // 最近一次已提交至 DOM 的数据快照（用于无闪烁增量对比）
+let dndController = null;
+let initialized = false;
 
-// 防抖合并与请求序号控制（防止悬空 Promise 与乱序响应覆盖新数据）
+// 请求合并防抖、序号守卫与拖拽态渲染延迟标志
 let loadDataTimeout = null;
 let pendingForceFullRender = false;
 let pendingResolvers = [];
 let latestRequestSeq = 0;
+let pendingRenderAfterDrag = false;
+let pendingFullRenderAfterDrag = false;
 let isAddingJinNang = false;
 
 // ============================================
-// 初始化
+// 生命周期初始化
 // ============================================
 
-document.addEventListener('DOMContentLoaded', async () => {
+async function initSidePanel() {
+  if (initialized) return;
+  initialized = true;
+
+  // 重新获取一次节点引用，兼容动态测试环境
+  elements.topbarRoot = document.getElementById('topbarRoot');
+  elements.mainScroll = document.getElementById('mainScroll');
+  elements.emptyState = document.getElementById('emptyState');
+  elements.filterEmptyState = document.getElementById('filterEmptyState');
+  elements.resetFilterBtn = document.getElementById('resetFilterBtn');
+  elements.jinNangList = document.getElementById('jinNangList');
+
+  mountTopbarModule();
+  mountDragAndDropModule();
   bindEvents();
+  initActiveTabDetection();
+
   await loadTheme();
   await loadData(true);
-});
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initSidePanel);
+} else {
+  initSidePanel();
+}
+
+// ============================================
+// 模块挂载：Topbar 与 Drag-and-Drop
+// ============================================
+
+function mountTopbarModule() {
+  const topbar = window.YKT_UI?.topbar;
+  if (!topbar || !elements.topbarRoot) return;
+
+  topbar.mountTopbar(elements.topbarRoot, {
+    onToggleMonitoring: async (enabled) => {
+      appState.settings.enabled = Boolean(enabled);
+      topbar.updateTopbar(appState);
+      await sendMessageSafe({
+        type: 'UPDATE_SETTINGS',
+        settings: { enabled: appState.settings.enabled },
+      });
+    },
+
+    onChangePollInterval: async (pollInterval) => {
+      appState.settings.pollInterval = pollInterval;
+      topbar.updateTopbar(appState);
+      await sendMessageSafe({
+        type: 'UPDATE_SETTINGS',
+        settings: { pollInterval },
+      });
+    },
+
+    onChangeTheme: async (themeId) => {
+      await handleThemeChange(themeId);
+    },
+
+    onRefreshAll: async () => {
+      await sendMessageSafe({ type: 'FORCE_REFRESH' });
+    },
+
+    onAddJinNang: async (rawInput) => {
+      return addJinNangByInput(rawInput);
+    },
+
+    onQuickAddTabJinNang: async (id) => {
+      return addJinNangByInput(id);
+    },
+
+    onToggleAddDrawer: (isOpen) => {
+      appState.uiState.addDrawerOpen = Boolean(isOpen);
+    },
+
+    onChangeFilter: (mode) => {
+      appState.uiState.filterMode = mode === 'today-active' ? 'today-active' : 'all';
+      syncFilterAndEmptyStates();
+      topbar.updateTopbar(appState);
+    },
+
+    onToggleCollapseAll: () => {
+      handleToggleCollapseAll();
+    },
+  });
+
+  topbar.updateTopbar(appState);
+}
+
+function mountDragAndDropModule() {
+  const cardShell = window.YKT_UI?.cardShell;
+  if (!cardShell || !elements.jinNangList) return;
+
+  dndController = cardShell.initDragAndDrop(elements.jinNangList, {
+    getScrollContainer: () => elements.mainScroll,
+    onReorder: async (orderedIds) => {
+      if (!Array.isArray(orderedIds) || orderedIds.length === 0) return;
+
+      // 废弃拖拽结束前在途的旧 GET_DATA 响应，防止覆盖乐观排序
+      latestRequestSeq += 1;
+
+      appState.jinNangList = reorderJinNangArray(appState.jinNangList, orderedIds);
+      if (previousData) {
+        previousData = {
+          ...previousData,
+          jinNangList: reorderJinNangArray(previousData.jinNangList, orderedIds).map(jn => ({ ...jn })),
+        };
+      }
+
+      window.YKT_UI?.topbar?.updateTopbar(appState);
+      await sendMessageSafe({
+        type: 'REORDER_JINNANG',
+        orderedIds: orderedIds.map(String),
+      });
+    },
+  });
+}
+
+function reorderJinNangArray(list, orderedIds) {
+  if (!Array.isArray(list)) return [];
+  if (!Array.isArray(orderedIds) || orderedIds.length === 0) return [...list];
+
+  const byId = new Map(list.map(item => [String(item.id), item]));
+  const seen = new Set();
+  const reordered = [];
+
+  for (const rawId of orderedIds) {
+    if (rawId === null || rawId === undefined) continue;
+    const id = String(rawId).trim();
+    if (!id || seen.has(id) || !byId.has(id)) continue;
+    seen.add(id);
+    reordered.push(byId.get(id));
+  }
+
+  for (const item of list) {
+    const id = String(item.id);
+    if (!seen.has(id)) {
+      seen.add(id);
+      reordered.push(item);
+    }
+  }
+
+  return reordered;
+}
+
+// ============================================
+// 数据加载与拖拽安全增量渲染
+// ============================================
+
+function createDataSnapshot(state) {
+  return {
+    jinNangList: (state.jinNangList || []).map(jn => ({ ...jn })),
+    positions: { ...(state.positions || {}) },
+    todayTrades: { ...(state.todayTrades || {}) },
+    recentTrades: { ...(state.recentTrades || {}) },
+    summaries: { ...(state.summaries || {}) },
+    fetchedAtMap: { ...(state.fetchedAtMap || {}) },
+    refreshingId: state.refreshState?.jinNangId || null,
+  };
+}
 
 function loadData(forceFullRender = false) {
   if (forceFullRender) {
@@ -79,60 +241,63 @@ function loadData(forceFullRender = false) {
       const seq = ++latestRequestSeq;
 
       try {
-        const response = await chrome.runtime.sendMessage({ type: 'GET_DATA' });
+        const response = await sendMessageSafe({ type: 'GET_DATA' });
         if (seq !== latestRequestSeq) return;
 
         if (response && !response.error) {
-          previousData = currentData;
-
-          if (response.theme && response.theme !== currentTheme) {
-            currentTheme = response.theme;
-            applyTheme(currentTheme);
+          if (response.theme && response.theme !== appState.theme) {
+            applyTheme(response.theme);
           }
 
+          const nextList = Array.isArray(response.jinNangList) ? response.jinNangList : [];
           if (!collapsedStateHydrated && Array.isArray(response.collapsedJinNangIds)) {
-            collapsedJinNang.clear();
-            response.collapsedJinNangIds.forEach(id => collapsedJinNang.add(String(id)));
+            appState.collapsedJinNang.clear();
+            response.collapsedJinNangIds.forEach(id => appState.collapsedJinNang.add(String(id)));
             collapsedStateHydrated = true;
           }
+          if (collapsedStateHydrated) {
+            const validIds = new Set(nextList.map(jn => String(jn.id)));
+            for (const id of [...appState.collapsedJinNang]) {
+              if (!validIds.has(id)) {
+                appState.collapsedJinNang.delete(id);
+              }
+            }
+          }
 
-          currentData = {
-            settings: response.settings || { enabled: true, pollInterval: 1 },
-            jinNangList: response.jinNangList || [],
-            positions: response.positions || {},
-            todayTrades: response.todayTrades || {},
-            recentTrades: response.recentTrades || {},
-            summaries: response.summaries || {},
-            fetchedAtMap: response.fetchedAtMap || {},
-            serverHealth: response.serverHealth || null,
-          };
+          appState.dataHydrated = true;
+          appState.settings = response.settings || { enabled: true, pollInterval: 1 };
+          appState.jinNangList = nextList;
+          appState.positions = response.positions || {};
+          appState.todayTrades = response.todayTrades || {};
+          appState.recentTrades = response.recentTrades || {};
+          appState.summaries = response.summaries || {};
+          appState.fetchedAtMap = response.fetchedAtMap || {};
+          appState.serverHealth = response.serverHealth || null;
 
           const activeRefreshId = response.refreshing ? String(response.refreshing) : null;
-          const isBusy = Boolean(activeRefreshId || response.queueLength > 0);
-          refreshState = {
+          const queueLength = Number(response.queueLength) || 0;
+          const isBusy = Boolean(activeRefreshId || queueLength > 0);
+          appState.refreshState = {
             isRefreshing: isBusy,
             jinNangId: activeRefreshId,
             jinNangName: activeRefreshId
-              ? (currentData.jinNangList.find(jn => String(jn.id) === activeRefreshId)?.name || null)
-              : null,
-            queueLength: response.queueLength || 0,
+              ? (nextList.find(jn => String(jn.id) === activeRefreshId)?.name || null)
+              : (queueLength > 0 ? '准备下一个' : null),
+            queueLength,
           };
         }
 
-        if (elements.pollIntervalSelect) {
-          elements.pollIntervalSelect.value = String(currentData.settings.pollInterval ?? 1);
-        }
-        if (elements.globalToggle) {
-          elements.globalToggle.checked = currentData.settings.enabled !== false;
-        }
-
-        if (shouldFullRender || !previousData) {
-          renderUI();
-        } else {
-          renderUIIncremental();
+        // 若用户正在拖拽卡片，绝不改动列表 DOM，待拖拽释放后立即补齐增量渲染
+        if (dndController?.isDragging()) {
+          window.YKT_UI?.topbar?.updateTopbar(appState);
+          pendingRenderAfterDrag = true;
+          if (shouldFullRender || !previousData) {
+            pendingFullRenderAfterDrag = true;
+          }
+          return;
         }
 
-        syncRefreshingCardHighlight();
+        commitRender(shouldFullRender || !previousData);
       } catch (error) {
         console.error('加载数据失败:', error);
       } finally {
@@ -142,436 +307,490 @@ function loadData(forceFullRender = false) {
   });
 }
 
-function renderUI() {
-  renderTopStatus();
-  renderJinNangList();
+function commitRender(forceFull = false) {
+  window.YKT_UI?.topbar?.updateTopbar(appState);
+
+  if (forceFull || !previousData) {
+    renderJinNangList();
+  } else {
+    renderUIIncremental();
+  }
+
+  previousData = createDataSnapshot(appState);
 }
 
-// 增量渲染 - 只更新有变化的部分，避免UI闪烁
+function flushDeferredRenderIfIdle() {
+  if (!pendingRenderAfterDrag) return;
+  if (dndController?.isDragging()) return;
+
+  const shouldFull = pendingFullRenderAfterDrag;
+  pendingRenderAfterDrag = false;
+  pendingFullRenderAfterDrag = false;
+  commitRender(shouldFull);
+}
+
+function renderUI() {
+  commitRender(true);
+}
+
 function renderUIIncremental() {
-  renderTopStatus();
-
   const prevList = previousData?.jinNangList || [];
-  const newList = currentData.jinNangList || [];
+  const newList = appState.jinNangList || [];
+  const domCardsCount = elements.jinNangList
+    ? elements.jinNangList.querySelectorAll('.jinnang-section').length
+    : 0;
 
-  const listChanged = prevList.length !== newList.length ||
+  const listChanged =
+    domCardsCount !== newList.length ||
+    prevList.length !== newList.length ||
     prevList.some((jn, i) => String(jn.id) !== String(newList[i]?.id));
 
   if (listChanged) {
     renderJinNangList();
-  } else {
-    newList.forEach((jinNang, idx) => {
-      const jnId = String(jinNang.id);
-      const prevJinNang = prevList[idx];
-      const prevPositions = previousData?.positions?.[jnId];
-      const prevTrades = previousData?.todayTrades?.[jnId];
-      const prevRecentTrades = previousData?.recentTrades?.[jnId];
-      const prevSummary = previousData?.summaries?.[jnId];
-
-      const newPositions = currentData.positions[jnId];
-      const newTrades = currentData.todayTrades[jnId];
-      const newRecentTrades = currentData.recentTrades?.[jnId];
-      const newSummary = currentData.summaries?.[jnId];
-
-      const dataChanged =
-        prevJinNang?.name !== jinNang.name ||
-        JSON.stringify(prevPositions) !== JSON.stringify(newPositions) ||
-        JSON.stringify(prevTrades) !== JSON.stringify(newTrades) ||
-        JSON.stringify(prevRecentTrades) !== JSON.stringify(newRecentTrades) ||
-        JSON.stringify(prevSummary) !== JSON.stringify(newSummary);
-
-      if (dataChanged) {
-        updateSingleCard(jinNang);
-      }
-    });
+    return;
   }
+
+  newList.forEach((jinNang, idx) => {
+    const jnId = String(jinNang.id);
+    const prevJinNang = prevList[idx];
+    const prevPositions = previousData?.positions?.[jnId];
+    const prevTrades = previousData?.todayTrades?.[jnId];
+    const prevRecentTrades = previousData?.recentTrades?.[jnId];
+    const prevSummary = previousData?.summaries?.[jnId];
+
+    const newPositions = appState.positions[jnId];
+    const newTrades = appState.todayTrades[jnId];
+    const newRecentTrades = appState.recentTrades?.[jnId];
+    const newSummary = appState.summaries?.[jnId];
+
+    const contentChanged =
+      prevJinNang?.name !== jinNang.name ||
+      JSON.stringify(prevPositions) !== JSON.stringify(newPositions) ||
+      JSON.stringify(prevTrades) !== JSON.stringify(newTrades) ||
+      JSON.stringify(prevRecentTrades) !== JSON.stringify(newRecentTrades) ||
+      JSON.stringify(prevSummary) !== JSON.stringify(newSummary);
+
+    const shellChanged =
+      previousData?.fetchedAtMap?.[jnId] !== appState.fetchedAtMap?.[jnId] ||
+      previousData?.refreshingId === jnId ||
+      appState.refreshState?.jinNangId === jnId;
+
+    if (contentChanged) {
+      updateSingleCard(jinNang);
+    } else if (shellChanged) {
+      const card = findCardElementById(jnId);
+      if (card) {
+        window.YKT_UI?.cardShell?.syncCardShellState(card, jinNang, appState);
+      }
+    }
+  });
+
+  syncFilterAndEmptyStates();
+}
+
+function renderCardInnerSections(jinNang) {
+  const jnId = String(jinNang.id);
+  const summary = appState.summaries?.[jnId] || null;
+  const positions = appState.positions?.[jnId] || [];
+  const todayTrades = appState.todayTrades?.[jnId] || [];
+
+  const activePositions = positions.filter(p => p && !p.isCleared && (Number(p.weight) || 0) > 0);
+  const totalWeight = activePositions.reduce((sum, pos) => sum + (Number(pos.weight) || 0), 0);
+
+  const summaryHtml = window.YKT_UI?.summaryPanel
+    ? window.YKT_UI.summaryPanel.renderSummarySection(summary, {
+        totalWeight,
+        activeCount: activePositions.length,
+      })
+    : '';
+  const positionsHtml = window.YKT_UI?.positionsPanel
+    ? window.YKT_UI.positionsPanel.renderPositionsSection(positions, jnId, appState)
+    : '';
+  const tradesHtml = window.YKT_UI?.tradesPanel
+    ? window.YKT_UI.tradesPanel.renderTradesSection(todayTrades, jnId, appState)
+    : '';
+
+  return `${summaryHtml}${positionsHtml}${tradesHtml}`;
+}
+
+function renderJinNangList() {
+  if (!elements.jinNangList) return;
+
+  const list = appState.jinNangList || [];
+  if (list.length === 0) {
+    elements.jinNangList.innerHTML = '';
+    syncFilterAndEmptyStates();
+    return;
+  }
+
+  const cardShell = window.YKT_UI?.cardShell;
+  if (!cardShell) return;
+
+  elements.jinNangList.innerHTML = list
+    .map(jinNang => cardShell.renderJinNangCard(jinNang, appState, renderCardInnerSections(jinNang)))
+    .join('');
+
+  syncFilterAndEmptyStates();
 }
 
 function updateSingleCard(jinNang) {
   const jnId = String(jinNang.id);
-  const card = document.querySelector(`.jinnang-section[data-id="${jnId}"]`);
+  const card = findCardElementById(jnId);
   if (!card) return;
 
-  const titleEl = card.querySelector('.jinnang-title-link');
-  if (titleEl) {
-    titleEl.textContent = jinNang.name || `锦囊 ${jinNang.id}`;
-    titleEl.title = formatJinNangTooltip(jinNang);
-  }
+  window.YKT_UI?.cardShell?.syncCardShellState(card, jinNang, appState);
 
   const contentEl = card.querySelector('.ykt-jinnang-content');
-  if (!contentEl) return;
-
-  const summary = currentData.summaries?.[jnId];
-  const positions = currentData.positions[jnId] || [];
-  const trades = currentData.todayTrades[jnId] || [];
-  const totalWeight = positions.reduce((sum, pos) => sum + (pos.weight || 0), 0);
-
-  contentEl.innerHTML = `
-    ${renderSummarySection(summary)}
-    ${renderPositionsSection(positions, jnId, totalWeight)}
-    ${renderTradesSection(trades, jnId)}
-  `;
+  if (contentEl) {
+    contentEl.innerHTML = renderCardInnerSections(jinNang);
+  }
 }
 
-function getCollapseIconSvg(isCollapsed) {
-  return isCollapsed
-    ? '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>'
-    : '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>';
+function findCardElementById(jnId) {
+  if (!elements.jinNangList || !jnId) return null;
+  const targetId = String(jnId);
+  const cards = elements.jinNangList.querySelectorAll('.jinnang-section');
+  for (const card of cards) {
+    if (String(card.dataset?.id ?? card.getAttribute('data-id') ?? '') === targetId) {
+      return card;
+    }
+  }
+  return null;
 }
 
-function toggleCardCollapse(card, id) {
-  const jnId = String(id || '');
-  if (!jnId) return;
+// ============================================
+// 筛选可见性、空状态与批量展开/折叠
+// ============================================
 
-  const nowCollapsed = !collapsedJinNang.has(jnId);
-  if (nowCollapsed) {
-    collapsedJinNang.add(jnId);
-  } else {
-    collapsedJinNang.delete(jnId);
+function hasTodayTrades(jnId) {
+  const trades = appState.todayTrades?.[String(jnId)];
+  return Array.isArray(trades) && trades.length > 0;
+}
+
+function getVisibleJinNangs() {
+  const list = appState.jinNangList || [];
+  if (appState.uiState.filterMode === 'today-active') {
+    return list.filter(jn => hasTodayTrades(jn.id));
+  }
+  return list;
+}
+
+function syncFilterAndEmptyStates() {
+  const list = appState.jinNangList || [];
+  const isTodayFilter = appState.uiState.filterMode === 'today-active';
+
+  if (list.length === 0) {
+    elements.emptyState?.classList.remove('hidden');
+    elements.filterEmptyState?.classList.add('hidden');
+    elements.jinNangList?.classList.add('hidden');
+    return;
   }
 
-  chrome.runtime.sendMessage({
-    type: 'UPDATE_COLLAPSED_IDS',
-    collapsedIds: [...collapsedJinNang],
-  }).catch(() => {});
+  elements.emptyState?.classList.add('hidden');
 
-  const contentEl = card?.querySelector('.ykt-jinnang-content');
-  const collapseBtn = card?.querySelector('.collapse-btn');
-  if (contentEl && collapseBtn) {
-    contentEl.classList.toggle('expanded', !nowCollapsed);
-    collapseBtn.title = nowCollapsed ? '展开' : '折叠';
-    collapseBtn.innerHTML = getCollapseIconSvg(nowCollapsed);
+  let visibleCount = 0;
+  if (elements.jinNangList) {
+    const cards = elements.jinNangList.querySelectorAll('.jinnang-section');
+    cards.forEach((card) => {
+      const id = String(card.dataset?.id ?? card.getAttribute('data-id') ?? '');
+      const shouldShow = !isTodayFilter || hasTodayTrades(id);
+      card.classList.toggle('hidden', !shouldShow);
+      if (shouldShow) visibleCount += 1;
+    });
+  } else {
+    visibleCount = getVisibleJinNangs().length;
+  }
+
+  if (isTodayFilter && visibleCount === 0) {
+    elements.filterEmptyState?.classList.remove('hidden');
+    elements.jinNangList?.classList.add('hidden');
+  } else {
+    elements.filterEmptyState?.classList.add('hidden');
+    elements.jinNangList?.classList.remove('hidden');
+  }
+}
+
+function handleToggleCollapseAll() {
+  const visibleJinNangs = getVisibleJinNangs();
+  if (visibleJinNangs.length === 0) return;
+
+  const allVisibleCollapsed = visibleJinNangs.every(jn =>
+    appState.collapsedJinNang.has(String(jn.id))
+  );
+
+  for (const jn of visibleJinNangs) {
+    const jnId = String(jn.id);
+    if (allVisibleCollapsed) {
+      appState.collapsedJinNang.delete(jnId);
+    } else {
+      appState.collapsedJinNang.add(jnId);
+    }
+    const cardEl = findCardElementById(jnId);
+    if (cardEl) {
+      window.YKT_UI?.cardShell?.syncCardShellState(cardEl, jn, appState);
+    }
+  }
+
+  window.YKT_UI?.topbar?.updateTopbar(appState);
+  sendMessageSafe({
+    type: 'UPDATE_COLLAPSED_IDS',
+    collapsedIds: [...appState.collapsedJinNang],
+  });
+}
+
+function handleToggleSingleCollapse(cardEl, jnId) {
+  const idStr = String(jnId ?? '');
+  if (!idStr) return;
+
+  if (appState.collapsedJinNang.has(idStr)) {
+    appState.collapsedJinNang.delete(idStr);
+  } else {
+    appState.collapsedJinNang.add(idStr);
+  }
+
+  const jinNang = appState.jinNangList.find(jn => String(jn.id) === idStr) || { id: idStr };
+  const targetCard = cardEl || findCardElementById(idStr);
+  if (targetCard) {
+    window.YKT_UI?.cardShell?.syncCardShellState(targetCard, jinNang, appState);
   } else {
     renderJinNangList();
   }
+
+  window.YKT_UI?.topbar?.updateTopbar(appState);
+  sendMessageSafe({
+    type: 'UPDATE_COLLAPSED_IDS',
+    collapsedIds: [...appState.collapsedJinNang],
+  });
 }
 
-// 统一事件委托：挂载在 #jinNangList 容器上，杜绝局部更新后重绑错乱或重复监听
-async function handleJinNangListClick(e) {
+// ============================================
+// 统一事件委托与后台消息订阅
+// ============================================
+
+function handleJinNangListClick(e) {
   const target = e.target instanceof Element ? e.target : e.target?.parentElement;
   if (!target || typeof target.closest !== 'function') return;
 
-  // 1. 交易记录“今日 / 最近”Tab 切换（点击已激活 Tab 则收起回摘要态）
-  const tabBtn = target.closest('.ykt-tab-btn');
-  if (tabBtn) {
-    e.preventDefault();
-    e.stopPropagation();
-    const jnId = tabBtn.dataset.jinnang;
-    const mode = tabBtn.dataset.mode;
-    if (!jnId || !mode) return;
-
-    const prevMode = tradeViewMode[jnId] || null;
-    tradeViewMode[jnId] = prevMode === mode ? null : mode;
-    const tradesSection = tabBtn.closest('.ykt-trades-section');
-    if (tradesSection) {
-      const trades = currentData.todayTrades[jnId] || [];
-      tradesSection.outerHTML = renderTradesSection(trades, jnId);
-    } else {
-      renderJinNangList();
-    }
+  // 1. 持仓面板交互（代码复制、仓位/盈亏排序、已清仓折叠、雪球跳转）
+  if (
+    window.YKT_UI?.positionsPanel?.handlePositionsClick(target, e, appState, {
+      onOpenStock: openStockInXueqiu,
+    })
+  ) {
     return;
   }
 
-  // 1b. 点击折叠态的今日交易摘要条 -> 展开“今日”交易列表
-  const summaryBar = target.closest('.ykt-trades-summary');
-  if (summaryBar) {
-    e.preventDefault();
-    e.stopPropagation();
-    const jnId = summaryBar.dataset.jinnang;
-    if (!jnId) return;
-
-    tradeViewMode[jnId] = 'today';
-    const tradesSection = summaryBar.closest('.ykt-trades-section');
-    if (tradesSection) {
-      const trades = currentData.todayTrades[jnId] || [];
-      tradesSection.outerHTML = renderTradesSection(trades, jnId);
-    } else {
-      renderJinNangList();
-    }
+  // 2. 交易面板交互（今日/最近切换、空态跳转最近、折叠摘要展开、雪球跳转）
+  if (
+    window.YKT_UI?.tradesPanel?.handleTradesClick(target, e, appState, {
+      onOpenStock: openStockInXueqiu,
+    })
+  ) {
     return;
   }
 
-  // 2. 锦囊标题点击 -> 打开有看投锦囊页
-  const titleLink = target.closest('.jinnang-title-link');
-  if (titleLink) {
-    e.stopPropagation();
-    const id = titleLink.dataset.id;
-    if (id) {
-      chrome.tabs.create({ url: `https://youkantou.emoney.cn/jinNang/${id}`, active: true });
-    }
-    return;
-  }
-
-  // 3. 刷新单个锦囊
-  const refreshBtn = target.closest('.refresh-btn');
-  if (refreshBtn) {
-    e.stopPropagation();
-    const id = refreshBtn.dataset.id;
-    if (id) {
-      await chrome.runtime.sendMessage({ type: 'REFRESH_SINGLE', jinNangId: id });
-    }
-    return;
-  }
-
-  // 4. 折叠 / 展开按钮
-  const collapseBtn = target.closest('.collapse-btn');
-  if (collapseBtn) {
-    e.stopPropagation();
-    toggleCardCollapse(collapseBtn.closest('.jinnang-section'), collapseBtn.dataset.id);
-    return;
-  }
-
-  // 5. 删除锦囊
-  const deleteBtn = target.closest('.delete-btn');
-  if (deleteBtn) {
-    e.stopPropagation();
-    const id = deleteBtn.dataset.id;
-    if (id) {
-      removeJinNang(id);
-    }
-    return;
-  }
-
-  // 6. 点击锦囊头部空白区域 -> 快捷展开/折叠
-  const headerEl = target.closest('.ykt-jinnang-header');
-  if (headerEl) {
-    toggleCardCollapse(headerEl.closest('.jinnang-section'), headerEl.dataset.id);
-    return;
-  }
-
-  // 7. 持仓卡片或交易卡片点击 -> 在雪球打开对应股票
-  const stockCard = target.closest('.ykt-position-card, .ykt-trade-card');
-  if (stockCard) {
-    const stockCode = stockCard.dataset.stock;
-    if (stockCode) {
-      openStockInXueqiu(stockCode);
-    }
-  }
+  // 3. 卡片外壳交互（打开原网页、单卡刷新、行内两步确认移除、折叠与雷达条展开）
+  window.YKT_UI?.cardShell?.handleCardShellClick(target, e, appState, {
+    onOpenJinNangPage: (jnId) => {
+      openJinNangPage(jnId);
+    },
+    onRefreshSingle: async (jnId) => {
+      await sendMessageSafe({ type: 'REFRESH_SINGLE', jinNangId: String(jnId) });
+    },
+    onRemoveJinNang: async (jnId) => {
+      await removeJinNangConfirmed(jnId);
+    },
+    onToggleCollapse: (cardEl, jnId) => {
+      handleToggleSingleCollapse(cardEl, jnId);
+    },
+  });
 }
 
-// ============================================
-// 事件绑定
-// ============================================
-
 function bindEvents() {
-  elements.globalToggle?.addEventListener('change', async (e) => {
-    const enabled = e.target.checked;
-    currentData.settings.enabled = enabled;
-    renderTopStatus();
-    await chrome.runtime.sendMessage({
-      type: 'UPDATE_SETTINGS',
-      settings: { enabled },
-    });
-  });
-
-  elements.pollIntervalSelect?.addEventListener('change', async (e) => {
-    const pollInterval = parseFloat(e.target.value);
-    currentData.settings.pollInterval = pollInterval;
-    await chrome.runtime.sendMessage({
-      type: 'UPDATE_SETTINGS',
-      settings: { pollInterval },
-    });
-  });
-
-  elements.addJinNangBtn?.addEventListener('click', addJinNang);
-  elements.jinNangInput?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      addJinNang();
-    } else if (elements.errorMessage && !elements.errorMessage.classList.contains('hidden')) {
-      hideError();
-    }
-  });
-
-  elements.refreshAllBtn?.addEventListener('click', async () => {
-    elements.refreshAllIcon?.classList.add('spin');
-    try {
-      await chrome.runtime.sendMessage({ type: 'FORCE_REFRESH' });
-    } finally {
-      setTimeout(() => {
-        if (!refreshState.isRefreshing) {
-          elements.refreshAllIcon?.classList.remove('spin');
-        }
-      }, 600);
-    }
-  });
-
   elements.jinNangList?.addEventListener('click', handleJinNangListClick);
 
-  chrome.runtime.onMessage.addListener((message) => {
+  elements.resetFilterBtn?.addEventListener('click', () => {
+    appState.uiState.filterMode = 'all';
+    syncFilterAndEmptyStates();
+    window.YKT_UI?.topbar?.updateTopbar(appState);
+  });
+
+  // 拖拽结束检测：一旦拖拽释放且存在挂起更新，立即无损补齐 DOM 渲染
+  const scheduleFlushCheck = () => {
+    if (!pendingRenderAfterDrag) return;
+    setTimeout(flushDeferredRenderIfIdle, 0);
+  };
+  document.addEventListener('pointerup', scheduleFlushCheck);
+  document.addEventListener('pointercancel', scheduleFlushCheck);
+  document.addEventListener('keyup', scheduleFlushCheck);
+  window.addEventListener('blur', scheduleFlushCheck);
+
+  chrome.runtime?.onMessage?.addListener?.((message) => {
     if (!message || typeof message !== 'object') return;
     if (message.type === 'DATA_UPDATED') {
       loadData();
     } else if (message.type === 'SERVER_HEALTH_UPDATED') {
-      currentData.serverHealth = message.serverHealth;
-      renderTopStatus();
+      appState.serverHealth = message.serverHealth || null;
+      window.YKT_UI?.topbar?.updateTopbar(appState);
     } else if (message.type === 'REFRESH_STATUS') {
-      updateCardRefreshStatus(message.jinNangId, message.jinNangName, message.isRefreshing, message.queueLength);
+      updateCardRefreshStatus(
+        message.jinNangId,
+        message.jinNangName,
+        message.isRefreshing,
+        message.queueLength
+      );
     }
   });
 }
 
-// ============================================
-// 顶部状态与卡片刷新高亮
-// ============================================
-
-function getLocalTradingStatus(nowMs = Date.now()) {
-  const beijingDate = new Date(nowMs + 8 * 3600 * 1000);
-  const day = beijingDate.getUTCDay();
-  const hours = beijingDate.getUTCHours();
-  const minutes = beijingDate.getUTCMinutes();
-
-  if (day === 0 || day === 6) {
-    return { isTrading: false, label: '周末休市' };
-  }
-  const currentMinutes = hours * 60 + minutes;
-  const inMorning = currentMinutes >= 9 * 60 + 15 && currentMinutes <= 11 * 60 + 32;
-  const inAfternoon = currentMinutes >= 12 * 60 + 58 && currentMinutes <= 15 * 60 + 5;
-  if (inMorning || inAfternoon) {
-    return { isTrading: true, label: '交易时段' };
-  }
-  if (currentMinutes > 11 * 60 + 32 && currentMinutes < 12 * 60 + 58) {
-    return { isTrading: false, label: '午间休市' };
-  }
-  return { isTrading: false, label: '休市待命' };
-}
-
-function renderTopStatus() {
-  if (!elements.statusBadge || !elements.statusText) return;
-
-  const count = currentData.jinNangList?.length || 0;
-  const enabled = currentData.settings.enabled !== false;
-  const health = currentData.serverHealth;
-  const trading = getLocalTradingStatus();
-
-  if (refreshState.isRefreshing) {
-    const targetLabel = refreshState.jinNangName || '同步数据';
-    elements.statusBadge.className = 'ykt-status-pill refreshing';
-    elements.statusText.textContent = `刷新中 · ${targetLabel}`;
-    elements.statusBadge.title = refreshState.queueLength > 0
-      ? `正在刷新 ${targetLabel}（队列剩余 ${refreshState.queueLength} 个）`
-      : `正在刷新 ${targetLabel}`;
-    elements.refreshAllIcon?.classList.add('spin');
-    return;
-  }
-
-  elements.refreshAllIcon?.classList.remove('spin');
-
-  if (!enabled) {
-    elements.statusBadge.className = 'ykt-status-pill paused';
-    elements.statusText.textContent = '监控已暂停';
-    elements.statusBadge.title = '自动定时刷新已关闭，仍可点击右侧按钮手动刷新';
-    return;
-  }
-
-  if (health && !health.ok) {
-    const msg = health.message || '行情连接异常';
-    elements.statusBadge.className = 'ykt-status-pill warning';
-    elements.statusText.textContent = msg;
-    elements.statusBadge.title = msg;
-    return;
-  }
-
-  if (!trading.isTrading) {
-    elements.statusBadge.className = 'ykt-status-pill standby';
-    elements.statusText.textContent = count > 0 ? `${trading.label} · 不自动刷新` : trading.label;
-    elements.statusBadge.title = '周末及非交易时段不自动刷新（交易日 09:15-11:32、12:58-15:05 自动监控）';
-    return;
-  }
-
-  elements.statusBadge.className = 'ykt-status-pill active';
-  elements.statusText.textContent = count > 0 ? `${count} 个监控中` : '等待添加';
-  elements.statusBadge.title = '交易时段自动监控中';
-}
-
-function syncRefreshingCardHighlight() {
-  document.querySelectorAll('.jinnang-section').forEach((card) => {
-    const shouldHighlight = refreshState.isRefreshing &&
-      refreshState.jinNangId &&
-      card.dataset.id === String(refreshState.jinNangId);
-    card.classList.toggle('refreshing', Boolean(shouldHighlight));
-  });
-}
-
 function updateCardRefreshStatus(jinNangId, jinNangName, isRefreshing, queueLength) {
-  if (!jinNangId && !isRefreshing) {
-    refreshState = { isRefreshing: false, jinNangId: null, jinNangName: null, queueLength: 0 };
-  } else if (isRefreshing) {
-    refreshState = {
-      isRefreshing: true,
-      jinNangId: jinNangId ? String(jinNangId) : null,
-      jinNangName: jinNangName || null,
-      queueLength: queueLength || 0,
+  const prevRefreshingId = appState.refreshState.jinNangId;
+  const nextQueueLen = Number(queueLength) || 0;
+
+  if (!jinNangId && !isRefreshing && nextQueueLen <= 0) {
+    appState.refreshState = {
+      isRefreshing: false,
+      jinNangId: null,
+      jinNangName: null,
+      queueLength: 0,
     };
-  } else if (queueLength > 0) {
-    refreshState = {
+  } else if (isRefreshing) {
+    const idStr = jinNangId ? String(jinNangId) : null;
+    const resolvedName =
+      jinNangName ||
+      (idStr ? appState.jinNangList.find(jn => String(jn.id) === idStr)?.name || null : null);
+    appState.refreshState = {
+      isRefreshing: true,
+      jinNangId: idStr,
+      jinNangName: resolvedName,
+      queueLength: nextQueueLen,
+    };
+  } else if (nextQueueLen > 0) {
+    appState.refreshState = {
       isRefreshing: true,
       jinNangId: null,
       jinNangName: '准备下一个',
-      queueLength,
+      queueLength: nextQueueLen,
     };
   } else {
-    refreshState = { isRefreshing: false, jinNangId: null, jinNangName: null, queueLength: 0 };
+    appState.refreshState = {
+      isRefreshing: false,
+      jinNangId: null,
+      jinNangName: null,
+      queueLength: 0,
+    };
   }
 
-  renderTopStatus();
-  syncRefreshingCardHighlight();
+  window.YKT_UI?.topbar?.updateTopbar(appState);
+
+  if (dndController?.isDragging()) {
+    pendingRenderAfterDrag = true;
+    return;
+  }
+
+  const affectedIds = new Set(
+    [prevRefreshingId, appState.refreshState.jinNangId].filter(Boolean).map(String)
+  );
+  if (elements.jinNangList) {
+    elements.jinNangList.querySelectorAll('.jinnang-section.refreshing').forEach((el) => {
+      if (el.dataset?.id) affectedIds.add(String(el.dataset.id));
+    });
+  }
+
+  for (const idStr of affectedIds) {
+    const cardEl = findCardElementById(idStr);
+    const jinNang = appState.jinNangList.find(jn => String(jn.id) === idStr) || { id: idStr };
+    if (cardEl) {
+      window.YKT_UI?.cardShell?.syncCardShellState(cardEl, jinNang, appState);
+    }
+  }
 }
 
 // ============================================
-// 添加/删除锦囊
+// 锦囊添加、无阻塞移除与页面跳转
 // ============================================
 
-async function addJinNang() {
-  if (isAddingJinNang) return;
-  const input = elements.jinNangInput?.value.trim();
-  if (!input) {
-    showError('请输入锦囊 ID 或页面链接');
-    return;
+function parseJinNangInput(input) {
+  if (input === null || input === undefined) return null;
+  const trimmed = String(input).trim();
+  if (!trimmed) return null;
+  const urlMatch = trimmed.match(/jinNang\/(\d+)/i);
+  if (urlMatch) return urlMatch[1];
+  if (/^\d+$/.test(trimmed)) return trimmed;
+  return null;
+}
+
+async function addJinNangByInput(rawInput) {
+  if (isAddingJinNang) {
+    return { success: false, error: '正在添加中，请稍候' };
   }
 
-  const jinNangId = parseJinNangInput(input);
+  const text = String(rawInput ?? '').trim();
+  if (!text) {
+    return { success: false, error: '请输入锦囊 ID 或有看投页面链接' };
+  }
+
+  const jinNangId = parseJinNangInput(text);
   if (!jinNangId) {
-    showError('无效的锦囊 ID 或链接格式');
-    return;
+    return { success: false, error: '无效的锦囊 ID 或链接格式' };
   }
 
-  if (currentData.jinNangList.some(jn => String(jn.id) === String(jinNangId))) {
-    showError('该锦囊已在监控列表中');
-    return;
+  if (appState.jinNangList.some(jn => String(jn.id) === String(jinNangId))) {
+    return { success: false, error: '该锦囊已在监控列表中' };
   }
 
-  hideError();
   isAddingJinNang = true;
-  if (elements.addJinNangBtn) elements.addJinNangBtn.disabled = true;
-
   try {
-    const response = await chrome.runtime.sendMessage({
+    const response = await sendMessageSafe({
       type: 'ADD_JINNANG',
       jinNangId,
     });
 
     if (response?.success) {
-      elements.jinNangInput.value = '';
-    } else {
-      showError(response?.error || '添加失败');
+      await loadData();
+      return { success: true };
     }
+    return { success: false, error: response?.error || '添加失败' };
   } catch (error) {
-    showError('添加失败: ' + error.message);
+    return { success: false, error: '添加失败: ' + (error?.message || '未知错误') };
   } finally {
     isAddingJinNang = false;
-    if (elements.addJinNangBtn) elements.addJinNangBtn.disabled = false;
   }
 }
 
-async function removeJinNang(jinNangId) {
-  if (!confirm('确定要移除这个锦囊吗？')) return;
+async function removeJinNangConfirmed(jinNangId) {
+  const idStr = String(jinNangId ?? '').trim();
+  if (!idStr) return;
+
+  // 已在 cardShell 完成行内两步确认，此处严禁再次调用 window.confirm！
+  latestRequestSeq += 1;
+
+  appState.collapsedJinNang.delete(idStr);
+  delete appState.uiState.positionSortBy[idStr];
+  delete appState.uiState.clearedExpanded[idStr];
+  delete appState.uiState.tradeViewMode[idStr];
+  if (String(appState.uiState.pendingDeleteId ?? '') === idStr) {
+    appState.uiState.pendingDeleteId = null;
+  }
+
+  appState.jinNangList = appState.jinNangList.filter(jn => String(jn.id) !== idStr);
+  delete appState.positions[idStr];
+  delete appState.todayTrades[idStr];
+  delete appState.recentTrades[idStr];
+  delete appState.summaries[idStr];
+  delete appState.fetchedAtMap[idStr];
+
+  const cardEl = findCardElementById(idStr);
+  if (cardEl && cardEl.parentNode) {
+    cardEl.parentNode.removeChild(cardEl);
+  }
+
+  syncFilterAndEmptyStates();
+  window.YKT_UI?.topbar?.updateTopbar(appState);
+  previousData = createDataSnapshot(appState);
 
   try {
-    const idStr = String(jinNangId);
-    collapsedJinNang.delete(idStr);
-    delete tradeViewMode[idStr];
-    await chrome.runtime.sendMessage({
+    await sendMessageSafe({
       type: 'REMOVE_JINNANG',
       jinNangId: idStr,
     });
@@ -580,509 +799,125 @@ async function removeJinNang(jinNangId) {
   }
 }
 
-function parseJinNangInput(input) {
-  const urlMatch = input.match(/jinNang\/(\d+)/);
-  if (urlMatch) return urlMatch[1];
-  if (/^\d+$/.test(input)) return input;
-  return null;
-}
-
-function showError(message) {
-  if (elements.errorMessage) {
-    elements.errorMessage.textContent = message;
-    elements.errorMessage.classList.remove('hidden');
-  }
-}
-
-function hideError() {
-  if (elements.errorMessage) {
-    elements.errorMessage.classList.add('hidden');
-  }
-}
-
-// ============================================
-// 渲染函数
-// ============================================
-
-function formatJinNangTooltip(jinNang) {
-  const jnId = String(jinNang.id);
-  const fetchedAt = currentData.fetchedAtMap?.[jnId];
-  const syncPart = fetchedAt ? ` · 最近同步 ${formatShortTime(new Date(fetchedAt))}` : '';
-  return `点击打开有看投页面 (ID: ${jnId}${syncPart})`;
-}
-
-function renderJinNangList() {
-  if (!elements.jinNangList) return;
-
-  const list = currentData.jinNangList || [];
-
-  if (list.length === 0) {
-    elements.jinNangList.classList.add('hidden');
-    elements.emptyState?.classList.remove('hidden');
-    return;
-  }
-
-  elements.jinNangList.classList.remove('hidden');
-  elements.emptyState?.classList.add('hidden');
-
-  elements.jinNangList.innerHTML = list.map(jinNang => renderJinNangCard(jinNang)).join('');
-  syncRefreshingCardHighlight();
-}
-
-function renderJinNangCard(jinNang) {
-  const jnId = String(jinNang.id);
-  const isCollapsed = collapsedJinNang.has(jnId);
-  const positions = currentData.positions[jnId] || [];
-  const trades = currentData.todayTrades[jnId] || [];
-  const summary = currentData.summaries?.[jnId] || null;
-
-  const totalWeight = positions.reduce((sum, pos) => sum + (pos.weight || 0), 0);
-  const collapseIconSvg = getCollapseIconSvg(isCollapsed);
-  const safeId = escapeHtml(jnId);
-  const displayName = escapeHtml(jinNang.name || `锦囊 ${jnId}`);
-  const tooltip = escapeHtml(formatJinNangTooltip(jinNang));
-
-  return `
-    <div class="jinnang-section animate-fade-in" data-id="${safeId}">
-      <div class="ykt-jinnang-header" data-id="${safeId}">
-        <div class="ykt-jinnang-title-row">
-          <h3 class="jinnang-title-link" data-id="${safeId}" title="${tooltip}">${displayName}</h3>
-        </div>
-        <div class="ykt-jinnang-actions">
-          <button type="button" class="ykt-icon-btn refresh-btn" data-id="${safeId}" title="刷新此锦囊">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
-          </button>
-          <button type="button" class="ykt-icon-btn collapse-btn" data-id="${safeId}" title="${isCollapsed ? '展开' : '折叠'}">
-            ${collapseIconSvg}
-          </button>
-          <button type="button" class="ykt-icon-btn delete-btn" data-id="${safeId}" title="移除监控">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" d="M6 18L18 6M6 6l12 12"></path></svg>
-          </button>
-        </div>
-      </div>
-      <div class="ykt-jinnang-content ${isCollapsed ? '' : 'expanded'}">
-        ${renderSummarySection(summary)}
-        ${renderPositionsSection(positions, jnId, totalWeight)}
-        ${renderTradesSection(trades, jnId)}
-      </div>
-    </div>
-  `;
-}
-
-function renderSummarySection(summary) {
-  const formatMoney = (amount) => {
-    if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) return '--';
-    if (amount >= 10000) {
-      return (amount / 10000).toFixed(2) + '万';
-    }
-    return amount.toFixed(2);
-  };
-
-  const getYieldClass = (yieldVal) => {
-    if (!yieldVal) return '';
-    return String(yieldVal).startsWith('-') ? 'negative' : 'positive';
-  };
-
-  const s = summary || {};
-
-  return `
-    <div class="ykt-block">
-      <div class="ykt-section-title">锦囊信息</div>
-      <div class="ykt-summary-section">
-        <div class="ykt-summary-row">
-          <div class="ykt-summary-item">
-            <span class="ykt-summary-label">总资产</span>
-            <span class="ykt-summary-value">¥${escapeHtml(formatMoney(s.totalAsset))}</span>
-          </div>
-          <div class="ykt-summary-divider"></div>
-          <div class="ykt-summary-item">
-            <span class="ykt-summary-label">总收益</span>
-            <span class="ykt-summary-value ${getYieldClass(s.totalYield)}">${escapeHtml(s.totalYield || '--')}</span>
-          </div>
-        </div>
-        <div class="ykt-summary-yields">
-          <div class="ykt-yield-item">
-            <span class="ykt-yield-label">今日</span>
-            <span class="ykt-yield-value ${getYieldClass(s.dayYield)}">${escapeHtml(s.dayYield || '--')}</span>
-          </div>
-          <div class="ykt-yield-item">
-            <span class="ykt-yield-label">近一周</span>
-            <span class="ykt-yield-value ${getYieldClass(s.weekYield)}">${escapeHtml(s.weekYield || '--')}</span>
-          </div>
-          <div class="ykt-yield-item">
-            <span class="ykt-yield-label">近一月</span>
-            <span class="ykt-yield-value ${getYieldClass(s.monthYield)}">${escapeHtml(s.monthYield || '--')}</span>
-          </div>
-          <div class="ykt-yield-item">
-            <span class="ykt-yield-label">近一年</span>
-            <span class="ykt-yield-value ${getYieldClass(s.yearYield)}">${escapeHtml(s.yearYield || '--')}</span>
-          </div>
-        </div>
-      </div>
-    </div>
-  `;
-}
-
-function renderPositionsSection(positions, jinNangId, totalWeight) {
-  if (!positions || positions.length === 0) {
-    return `
-      <div class="ykt-block">
-        <div class="ykt-section-title">当前持仓</div>
-        <div class="ykt-empty-state">暂无持仓数据</div>
-      </div>
-    `;
-  }
-
-  const activePositions = positions
-    .filter(p => !p.isCleared && (p.weight || 0) > 0)
-    .sort((a, b) => (b.weight || 0) - (a.weight || 0));
-  const clearedPositions = positions.filter(p => p.isCleared || (p.weight || 0) === 0);
-
-  const activeHtml = activePositions.length > 0
-    ? `<div class="ykt-positions-grid">
-        ${activePositions.map(pos => renderPositionCard(pos, jinNangId)).join('')}
-      </div>`
-    : `<div class="ykt-empty-state">当前空仓</div>`;
-
-  const clearedHtml = clearedPositions.length > 0
-    ? `<div class="ykt-cleared-section">
-        <div class="ykt-cleared-divider"><span>已清仓 (${clearedPositions.length})</span></div>
-        <div class="ykt-cleared-list">
-          ${clearedPositions.map(pos => renderPositionCard(pos, jinNangId)).join('')}
-        </div>
-      </div>`
-    : '';
-
-  return `
-    <div class="ykt-block">
-      <div class="ykt-section-title">当前持仓 <span class="ykt-section-stats">${activePositions.length}只 · 仓位 ${totalWeight.toFixed(1)}%</span></div>
-      ${activeHtml}
-      ${clearedHtml}
-    </div>
-  `;
-}
-
-function normalizeShortStockCode(code) {
-  if (code === null || code === undefined) return '';
-  const digits = String(code).trim().replace(/^[A-Za-z]+/, '');
-  if (!digits) return '';
-  return digits.length > 6 ? digits.slice(-6) : digits.padStart(6, '0');
-}
-
-function getBeijingTodayStart(nowMs = Date.now()) {
-  const beijingOffsetMs = 8 * 3600 * 1000;
-  const beijingDayStart = Math.floor((nowMs + beijingOffsetMs) / 86400000) * 86400000;
-  return beijingDayStart - beijingOffsetMs;
-}
-
-function isPositionOpenedToday(position, jinNangId) {
-  if (!position || position.isCleared || (position.weight || 0) === 0) return false;
-  const todayStart = getBeijingTodayStart();
-
-  if (typeof position.openedAt === 'number' && position.openedAt > 0) {
-    return position.openedAt >= todayStart;
-  }
-  if (position.isOpenedToday === true) {
-    return true;
-  }
-
-  const jnKey = String(jinNangId ?? '');
-  const allTrades = currentData.recentTrades?.[jnKey]?.length
-    ? currentData.recentTrades[jnKey]
-    : (currentData.todayTrades?.[jnKey] || []);
-  const shortCode = normalizeShortStockCode(position.stockCode || position.stockId);
-  if (!shortCode || allTrades.length === 0) return false;
-
-  const matched = allTrades
-    .filter(t => normalizeShortStockCode(t.stockCode || t.stockId) === shortCode)
-    .sort((a, b) => (b.tradeTime || 0) - (a.tradeTime || 0));
-
-  for (const trade of matched) {
-    if (trade.tradeCategory === 'close') return false;
-    if (trade.tradeCategory === 'open') return (trade.tradeTime || 0) >= todayStart;
-  }
-  return false;
-}
-
-function formatStockPrice(price, stockCode = '') {
-  if (price === null || price === undefined || price === '') return '-';
-  const num = typeof price === 'number' ? price : parseFloat(price);
-  if (!Number.isFinite(num) || num <= 0) return String(price);
-
-  const upperCode = String(stockCode || '').trim().toUpperCase();
-  const shortCode = normalizeShortStockCode(upperCode);
-  const isFund =
-    (upperCode.startsWith('SH') && /^(50|51|52|56|58)/.test(shortCode)) ||
-    (upperCode.startsWith('SZ') && /^(15|16|18)/.test(shortCode)) ||
-    (!/^(SH|SZ|BJ)/.test(upperCode) && /^(50|51|52|56|58|15|16|18)/.test(shortCode));
-  const rawDecimals = (String(price).trim().split('.')[1] || '').replace(/0+$/, '');
-  const decimals = isFund || rawDecimals.length >= 3 ? 3 : 2;
-  return num.toFixed(decimals);
-}
-
-function renderPositionCard(position, jinNangId) {
-  const weight = position.weight || 0;
-  const gainLoss = String(position.gainLoss ?? '0%').trim();
-  const isCleared = position.isCleared || weight === 0;
-  const isNewToday = isPositionOpenedToday(position, jinNangId);
-  const stockName = position.stockName || '未知';
-  const stockCode = position.stockCode || '';
-
-  let displayValue;
-  let pnlState = 'flat'; // 'profit' | 'loss' | 'flat'
-  const numericGainLoss = gainLoss.includes('*') ? NaN : parseFloat(gainLoss.replace('%', ''));
-  const hasValidGainLoss = Number.isFinite(numericGainLoss);
-
-  if (isCleared) {
-    const totalGainLoss = position.totalGainLoss || 0;
-    const isPositive = totalGainLoss >= 0;
-    pnlState = totalGainLoss > 0 ? 'profit' : (totalGainLoss < 0 ? 'loss' : 'flat');
-
-    if (Math.abs(totalGainLoss) >= 10000) {
-      displayValue = (isPositive ? '+' : '') + (totalGainLoss / 10000).toFixed(1) + '万';
-    } else {
-      displayValue = (isPositive ? '+' : '') + totalGainLoss.toFixed(0) + '元';
-    }
-
-    const clearedGainClass = pnlState === 'loss' ? 'negative' : (pnlState === 'profit' ? 'positive' : 'flat');
-    return `
-      <div class="ykt-position-card cleared" data-stock="${escapeHtml(stockCode)}">
-        <div class="cleared-left">
-          <div class="cleared-tag">已清仓</div>
-          <span class="stock-name" title="${escapeHtml(stockName)}">${escapeHtml(stockName)}</span>
-          <span class="stock-code">${escapeHtml(stockCode)}</span>
-        </div>
-        <div class="cleared-right">
-          <span class="cleared-pnl-label">累计</span>
-          <span class="gain-loss ${clearedGainClass}">${escapeHtml(displayValue)}</span>
-        </div>
-      </div>
-    `;
-  }
-
-  const currentPriceNum = parseFloat(position.currentPrice) || 0;
-  const costBasisNum = parseFloat(position.costBasis) || 0;
-
-  if (hasValidGainLoss) {
-    if (numericGainLoss > 0) pnlState = 'profit';
-    else if (numericGainLoss < 0) pnlState = 'loss';
-    else pnlState = 'flat';
-
-    displayValue = (numericGainLoss > 0 && !gainLoss.startsWith('+') ? '+' : '') + gainLoss;
-  } else {
-    if (costBasisNum > 0 && currentPriceNum > 0) {
-      if (currentPriceNum > costBasisNum) pnlState = 'profit';
-      else if (currentPriceNum < costBasisNum) pnlState = 'loss';
-    }
-    displayValue = gainLoss || '--';
-  }
-
-  let priceDisplay = '';
-  if (position.currentPrice || position.costBasis) {
-    const formattedCurrent = formatStockPrice(position.currentPrice, stockCode);
-    const formattedCost = formatStockPrice(position.costBasis, stockCode);
-    priceDisplay = `
-      <div class="cost-badge ${pnlState}">
-        <div class="price-grid">
-          <span class="label">现价</span>
-          <span class="value">¥${escapeHtml(formattedCurrent)}</span>
-          <span class="label">成本</span>
-          <span class="value">¥${escapeHtml(formattedCost)}</span>
-        </div>
-      </div>
-    `;
-  }
-
-  const newPositionTag = isNewToday ? '<span class="new-position-tag">新建仓</span>' : '';
-  const gainClass = pnlState === 'profit' ? 'positive' : (pnlState === 'loss' ? 'negative' : 'flat');
-
-  return `
-    <div class="ykt-position-card active-holding is-${pnlState}" data-stock="${escapeHtml(stockCode)}">
-      <div class="position-card-header">
-        <div class="stock-meta">
-          <div class="stock-name-row">
-            <span class="stock-name" title="${escapeHtml(stockName)}">${escapeHtml(stockName)}</span>
-            ${newPositionTag}
-          </div>
-          <div class="stock-code">${escapeHtml(stockCode)}</div>
-        </div>
-        <div class="card-top-right">
-          ${priceDisplay}
-        </div>
-      </div>
-      <div class="weight-bar">
-        <div class="weight-fill" style="width: ${Math.min(weight, 100)}%"></div>
-      </div>
-      <div class="stats-row">
-        <span class="weight-text">${weight.toFixed(1)}%</span>
-        <span class="gain-loss ${gainClass}">${escapeHtml(displayValue)}</span>
-      </div>
-    </div>
-  `;
-}
-
-function summarizeTodayTrades(trades) {
-  if (!Array.isArray(trades) || trades.length === 0) {
-    return {
-      hasTrades: false,
-      html: '<span class="trades-summary-empty">今日无交易</span>',
-    };
-  }
-
-  const buyStocks = new Set();
-  const sellStocks = new Set();
-
-  for (const t of trades) {
-    if (!t) continue;
-    const key = normalizeShortStockCode(t.stockCode || t.stockId) || t.stockName || t.id;
-    const cat = t.tradeCategory || '';
-    const typeText = String(t.tradeType || '');
-
-    if (cat === 'open' || cat === 'add' || /买|建仓|加仓/.test(typeText)) {
-      buyStocks.add(key);
-    } else if (cat === 'reduce' || cat === 'close' || /卖|减仓|清仓/.test(typeText)) {
-      sellStocks.add(key);
-    }
-  }
-
-  const parts = [];
-  if (buyStocks.size > 0) {
-    parts.push(`<span class="trades-summary-buy">${buyStocks.size}只买入</span>`);
-  }
-  if (sellStocks.size > 0) {
-    parts.push(`<span class="trades-summary-sell">${sellStocks.size}只卖出</span>`);
-  }
-
-  if (parts.length === 0) {
-    return {
-      hasTrades: true,
-      html: `<span class="trades-summary-prefix">今日</span><span class="trades-summary-neutral">${trades.length}笔调仓</span>`,
-    };
-  }
-
-  return {
-    hasTrades: true,
-    html: `<span class="trades-summary-prefix">今日</span>${parts.join('<span class="trades-summary-sep">·</span>')}`,
-  };
-}
-
-function renderTradesSection(trades, jinNangId) {
-  const recentTrades = currentData.recentTrades[jinNangId] || [];
-  const viewMode = tradeViewMode[jinNangId] || null; // 默认折叠 (null)
-  const safeId = escapeHtml(jinNangId);
-
-  const todayActive = viewMode === 'today' ? 'active' : '';
-  const recentActive = viewMode === 'recent' ? 'active' : '';
-
-  let bodyHtml;
-  if (!viewMode) {
-    const summary = summarizeTodayTrades(trades);
-    bodyHtml = `
-      <div class="ykt-trades-summary ${summary.hasTrades ? 'has-trades' : 'is-empty'}" data-jinnang="${safeId}" title="点击展开查看今日交易">
-        <div class="ykt-trades-summary-content">${summary.html}</div>
-        <svg class="ykt-trades-summary-chevron" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-        </svg>
-      </div>
-    `;
-  } else {
-    const displayTrades = viewMode === 'today' ? trades : recentTrades;
-    bodyHtml = displayTrades.length === 0
-      ? `<div class="ykt-empty-state">${viewMode === 'today' ? '今日无交易' : '暂无调仓记录'}</div>`
-      : `<div class="ykt-trades-list">
-          ${[...displayTrades].sort((a, b) => (b.tradeTime || 0) - (a.tradeTime || 0)).map(trade => renderTradeCard(trade, viewMode === 'recent')).join('')}
-        </div>`;
-  }
-
-  return `
-    <div class="ykt-trades-section" data-jinnang="${safeId}">
-      <div class="ykt-trades-header">
-        <div class="ykt-section-title">交易记录</div>
-        <div class="ykt-trades-tabs" data-jinnang="${safeId}">
-          <button type="button" class="ykt-tab-btn ${todayActive}" data-mode="today" data-jinnang="${safeId}" title="${viewMode === 'today' ? '点击收起' : '展开今日交易'}">今日</button>
-          <button type="button" class="ykt-tab-btn ${recentActive}" data-mode="recent" data-jinnang="${safeId}" title="${viewMode === 'recent' ? '点击收起' : '展开最近交易'}">最近</button>
-        </div>
-      </div>
-      ${bodyHtml}
-    </div>
-  `;
-}
-
-function renderTradeCard(trade, isRecent = false) {
-  const category = trade.tradeCategory || 'other';
-  const isBuyType = category === 'open' || category === 'add';
-  const isClose = category === 'close';
-  const colorClass = isClose ? 'close' : (isBuyType ? 'buy' : 'sell');
-  const typeLabel = trade.tradeType || (isBuyType ? '买入' : '卖出');
-
-  const tradeDate = new Date(trade.tradeTime);
-  const shortClock = formatShortTime(tradeDate);
-  const timeDisplay = isRecent && !isNaN(tradeDate)
-    ? `${tradeDate.getMonth() + 1}/${tradeDate.getDate()} ${shortClock}`
-    : shortClock;
-
-  return `
-    <div class="ykt-trade-card ${colorClass}" data-stock="${escapeHtml(trade.stockCode || '')}">
-      <div class="ykt-trade-row">
-        <span class="ykt-trade-left">
-          <span class="ykt-trade-type">${escapeHtml(typeLabel)}</span>
-          ${trade.industry ? `<span class="ykt-trade-industry">${escapeHtml(trade.industry)}</span>` : ''}
-        </span>
-        <span class="ykt-trade-time">${escapeHtml(timeDisplay)}</span>
-      </div>
-      <div class="ykt-trade-row ykt-trade-bottom">
-        <span class="ykt-trade-stock">${escapeHtml(trade.stockName || '未知')}<span class="ykt-trade-stock-code">${escapeHtml(trade.stockCode || '')}</span></span>
-        <span class="ykt-trade-price">¥${escapeHtml(trade.price || '--')}</span>
-      </div>
-    </div>
-  `;
+function openJinNangPage(jnId) {
+  const idStr = String(jnId ?? '').trim();
+  if (!idStr) return;
+  chrome.tabs?.create?.({
+    url: `https://youkantou.emoney.cn/jinNang/${encodeURIComponent(idStr)}`,
+    active: true,
+  });
 }
 
 function openStockInXueqiu(stockCode) {
   if (!stockCode) return;
-  
-  // 转换为雪球URL格式
-  // SH600000 -> https://xueqiu.com/S/SH600000
-  chrome.runtime.sendMessage({
+  sendMessageSafe({
     type: 'OPEN_STOCK_PAGE',
-    stockCode: stockCode
+    stockCode: String(stockCode).trim(),
   });
 }
 
 // ============================================
-// 工具函数
+// 当前活动标签页锦囊智能识别
 // ============================================
 
-function escapeHtml(val) {
-  if (val === null || val === undefined) return '';
-  return String(val)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+function extractJinNangIdFromTabUrl(url) {
+  if (typeof url !== 'string' || !url) return null;
+  const match = url.match(/jinNang\/(\d+)/i);
+  return match ? match[1] : null;
 }
 
-function formatShortTime(date) {
-  if (!(date instanceof Date) || isNaN(date)) {
-    return '--:--';
+async function syncActiveTabJinNang() {
+  if (!chrome?.tabs?.query) return;
+  try {
+    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    const activeUrl = Array.isArray(tabs) && tabs[0] ? tabs[0].url : '';
+    const detectedId = extractJinNangIdFromTabUrl(activeUrl);
+    if (appState.uiState.currentTabJinNangId !== detectedId) {
+      appState.uiState.currentTabJinNangId = detectedId;
+      window.YKT_UI?.topbar?.updateTopbar(appState);
+    }
+  } catch (_) {
+    // 忽略受限页面或窗口销毁时的查询异常
   }
-  return date.toLocaleTimeString('zh-CN', {
-    hour: '2-digit',
-    minute: '2-digit',
+}
+
+function initActiveTabDetection() {
+  if (!chrome?.tabs) return;
+  syncActiveTabJinNang();
+
+  chrome.tabs.onActivated?.addListener?.(() => {
+    syncActiveTabJinNang();
+  });
+
+  chrome.tabs.onUpdated?.addListener?.((_tabId, changeInfo, tab) => {
+    if (!tab?.active) return;
+    if (changeInfo?.url || changeInfo?.status === 'complete') {
+      syncActiveTabJinNang();
+    }
   });
 }
 
 // ============================================
-// 主题管理
+// 主题管理与跨进程安全通信
 // ============================================
+
+function getTabGroupColorForTheme(themeId) {
+  const options = window.YKT_UI?.utils?.THEME_OPTIONS || [];
+  const matched = options.find(opt => opt.id === themeId);
+  return matched?.tabGroupColor || 'blue';
+}
+
+function applyTheme(themeId) {
+  const nextTheme = themeId || DEFAULT_THEME;
+  appState.theme = nextTheme;
+  document.documentElement.setAttribute('data-theme', nextTheme);
+}
 
 async function loadTheme() {
-  const data = await chrome.storage.local.get(['theme']);
-  currentTheme = data.theme || DEFAULT_THEME;
-  applyTheme(currentTheme);
+  try {
+    const data = await chrome.storage?.local?.get?.(['theme']);
+    const savedTheme = data?.theme || DEFAULT_THEME;
+    applyTheme(savedTheme);
+    window.YKT_UI?.topbar?.updateTopbar(appState);
+    await sendMessageSafe({
+      type: 'UPDATE_TAB_GROUP_COLOR',
+      color: getTabGroupColorForTheme(savedTheme),
+    });
+  } catch (_) {
+    applyTheme(DEFAULT_THEME);
+  }
 }
 
-function applyTheme(theme) {
-  document.documentElement.setAttribute('data-theme', theme || DEFAULT_THEME);
+async function handleThemeChange(themeId) {
+  const nextTheme = themeId || DEFAULT_THEME;
+  applyTheme(nextTheme);
+  window.YKT_UI?.topbar?.updateTopbar(appState);
+
+  try {
+    await chrome.storage?.local?.set?.({ theme: nextTheme });
+  } catch (_) {}
+
+  await sendMessageSafe({
+    type: 'UPDATE_TAB_GROUP_COLOR',
+    color: getTabGroupColorForTheme(nextTheme),
+  });
 }
+
+async function sendMessageSafe(payload) {
+  if (!chrome?.runtime?.sendMessage) return null;
+  try {
+    return await chrome.runtime.sendMessage(payload);
+  } catch (err) {
+    console.warn('[SidePanel] sendMessage 异常:', payload?.type, err?.message || err);
+    return null;
+  }
+}
+
+// 导出调试与自动化测试句柄
+window.YKT_APP = {
+  appState,
+  loadData,
+  renderUI,
+  syncActiveTabJinNang,
+  flushDeferredRenderIfIdle,
+};
