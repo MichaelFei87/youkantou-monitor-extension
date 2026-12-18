@@ -7,11 +7,10 @@
   const YKT_UI = (global.YKT_UI = global.YKT_UI || {});
 
   const FALLBACK_THEMES = [
+    { id: 'slate', label: '石墨灰', color: '#334155', tabGroupColor: 'grey' },
     { id: 'blue', label: '深海蓝', color: '#1a73e8', tabGroupColor: 'blue' },
     { id: 'teal', label: '青黛蓝', color: '#0891b2', tabGroupColor: 'cyan' },
-    { id: 'purple', label: '极光紫', color: '#7c3aed', tabGroupColor: 'purple' },
-    { id: 'green', label: '翡翠绿', color: '#059669', tabGroupColor: 'green' },
-    { id: 'orange', label: '琥珀橙', color: '#ea580c', tabGroupColor: 'orange' },
+    { id: 'purple', label: '极光紫', color: '#6d28d9', tabGroupColor: 'purple' },
   ];
 
   const POLL_OPTIONS = [
@@ -117,9 +116,13 @@
     return String(item);
   }
 
-  function hasTradesTodayForId(appState, jnId) {
-    const trades = appState?.todayTrades?.[jnId];
-    return Array.isArray(trades) && trades.length > 0;
+  function normalizeAlertActionLabel(alert) {
+    const cat = alert?.tradeCategory;
+    if (cat === 'open') return '建仓';
+    if (cat === 'add') return '加仓';
+    if (cat === 'reduce') return '减仓';
+    if (cat === 'close') return '清仓';
+    return alert?.tradeType || '调仓';
   }
 
   // 模块内部状态
@@ -814,7 +817,7 @@
       }
     }
 
-    // 8. 面板内实时新调仓提醒横幅（即使操作系统通知未开启也能 100% 醒目触达）
+    // 8. 面板内实时新调仓提醒横幅（严格对齐 建仓/加仓=红、减仓=绿、清仓=岩石灰 四态色彩语义）
     if (els.tradeAlertBanner && els.tradeAlertText) {
       const alerts = Array.isArray(appState?.unreadTradeAlerts) ? appState.unreadTradeAlerts : [];
       if (alerts.length === 0) {
@@ -822,16 +825,20 @@
         els.tradeAlertText.innerHTML = '';
       } else {
         const latest = alerts[0];
-        const isSell = latest.tradeCategory === 'reduce' || latest.tradeCategory === 'close';
-        els.tradeAlertBanner.classList.toggle('is-sell', isSell);
-        els.tradeAlertBanner.classList.toggle('is-buy', !isSell);
+        const cat = latest.tradeCategory || 'other';
+        const isClose = cat === 'close';
+        const isReduce = cat === 'reduce';
+        els.tradeAlertBanner.classList.toggle('is-close', isClose);
+        els.tradeAlertBanner.classList.toggle('is-sell', isReduce);
+        els.tradeAlertBanner.classList.toggle('is-buy', !isClose && !isReduce);
 
+        const actionLabel = normalizeAlertActionLabel(latest);
         const clock = utils.formatShortTime ? utils.formatShortTime(latest.tradeTime) : '';
         const moreBadge = alerts.length > 1
           ? `<span class="ykt-trade-alert-more">+${alerts.length - 1}笔</span>`
           : '';
         els.tradeAlertText.innerHTML =
-          `<span class="ykt-trade-alert-action">${utils.escapeHtml(latest.tradeType || '调仓')}</span>` +
+          `<span class="ykt-trade-alert-action">${utils.escapeHtml(actionLabel)}</span>` +
           `<span class="ykt-trade-alert-body">${utils.escapeHtml(latest.stockName || '未知')} ¥${utils.escapeHtml(latest.price || '--')}</span>` +
           `<span class="ykt-trade-alert-meta">${clock ? utils.escapeHtml(clock) + ' · ' : ''}${utils.escapeHtml(latest.jinNangName || '')}</span>` +
           moreBadge;

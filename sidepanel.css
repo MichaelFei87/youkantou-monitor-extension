@@ -12,55 +12,16 @@
   margin-bottom: 0;
 }
 
-/* 区块统一标题与竖向强调条 */
-.ykt-section-title {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: #1e293b;
-  line-height: 1.3;
-  letter-spacing: 0.01em;
-  margin-bottom: 8px;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.ykt-section-title::before {
-  content: "";
-  width: 3px;
-  height: 12px;
-  border-radius: 9999px;
-  background: var(--theme-primary, #334155);
-  flex-shrink: 0;
-}
-
-.ykt-section-stats {
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--ykt-text-muted, #94a3b8);
-  font-variant-numeric: tabular-nums;
-  font-feature-settings: "tnum" 1;
-}
-
 /* 面板内通用细虚线空数据容器 */
 .ykt-empty-state {
   text-align: center;
-  padding: 16px 12px;
+  padding: 14px 12px;
   color: var(--ykt-text-muted, #94a3b8);
   font-size: 12px;
   line-height: 1.45;
   background: var(--ykt-surface-subtle, #f8fafc);
   border-radius: var(--ykt-radius-md, 9px);
   border: 1px dashed var(--ykt-border, #e2e8f0);
-}
-
-/* 保留交易面板空态的横向双端对齐布局 */
-.ykt-trades-empty.ykt-empty-state {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  text-align: left;
-  padding: 12px 14px;
 }
 
 /* ============================================
@@ -92,8 +53,4 @@
 .jinnang-section.refreshing:not(.is-dragging) .ykt-jinnang-header {
   background: linear-gradient(180deg, #fffaf5 0%, #fff7ed 100%);
   border-bottom-color: #fed7aa;
-}
-
-.jinnang-section.refreshing .ykt-section-title::before {
-  background: linear-gradient(180deg, #ea580c 0%, #fb923c 100%);
 }

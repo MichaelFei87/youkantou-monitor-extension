@@ -440,6 +440,7 @@ async function loadThemeColor() {
   const data = await chrome.storage.local.get(['theme']);
   const theme = data.theme || CONFIG.DEFAULT_THEME;
   const tabGroupColorMap = {
+    'slate': 'grey',
     'purple': 'purple',
     'blue': 'blue',
     'teal': 'cyan',
@@ -910,7 +911,7 @@ function reconcileTradesWithPortfolio(allTrades, positions, summary = null, posi
         t.afterScale = aBp;
         if (dir === 'buy') {
           t.tradeCategory = bBp === 0 ? 'open' : 'add';
-          t.tradeType = bBp === 0 ? '买入' : '加仓';
+          t.tradeType = bBp === 0 ? '建仓' : '加仓';
         } else if (dir === 'sell') {
           t.tradeCategory = aBp <= 1 ? 'close' : 'reduce';
           t.tradeType = aBp <= 1 ? '清仓' : '减仓';
@@ -958,7 +959,7 @@ function reconcileTradesWithPortfolio(allTrades, positions, summary = null, posi
           }
         } else {
           t.tradeCategory = 'open';
-          t.tradeType = '买入';
+          t.tradeType = '建仓';
           const afterBp = runningScaleBp > 0 ? runningScaleBp : deltaBp;
           t.beforeScale = 0;
           t.afterScale = afterBp > 0 ? afterBp : 0;
@@ -993,7 +994,7 @@ function reconcileTradesWithPortfolio(allTrades, positions, summary = null, posi
           }
         } else {
           t.tradeCategory = 'reduce';
-          t.tradeType = rawName === '减仓' || hasPositionsSnapshot || runningScaleBp > 0 ? '减仓' : '卖出';
+          t.tradeType = '减仓';
           const afterBp = runningScaleBp > 0 ? runningScaleBp : 0;
           let beforeBp = 0;
           if (afterBp > 0 && deltaBp > 0) {
@@ -1027,6 +1028,26 @@ function computeTradeDeltaBp(trade, totalAssetYuan) {
   return Math.min(10000, Math.max(1, Math.round((moneyYuan / totalAssetYuan) * 10000)));
 }
 
+function findLatestCloseTrade(shortCode, allTrades) {
+  if (!shortCode || !Array.isArray(allTrades) || allTrades.length === 0) {
+    return null;
+  }
+  const matched = allTrades
+    .filter(t => t && normalizeStockCode(t.stockCode || t.stockId) === shortCode)
+    .sort((a, b) => ((Number(b.tradeTime) || 0) - (Number(a.tradeTime) || 0)) || ((Number(a.seqIdx) || 0) - (Number(b.seqIdx) || 0)));
+
+  for (const trade of matched) {
+    const dir = inferTradeDirection(trade);
+    if (trade.tradeCategory === 'close' || dir === 'sell') {
+      return trade;
+    }
+    if (dir === 'buy') {
+      break;
+    }
+  }
+  return null;
+}
+
 function reconcilePositionsWithTrades(positions, allTrades, jnCostCache = {}, summary = null, positionsFetchedAt = 0) {
   if (Array.isArray(allTrades) && allTrades.length > 0) {
     reconcileTradesWithPortfolio(allTrades, positions, summary, positionsFetchedAt);
@@ -1037,9 +1058,25 @@ function reconcilePositionsWithTrades(positions, allTrades, jnCostCache = {}, su
 
   for (const pos of positions) {
     const shortCode = normalizeStockCode(pos.stockCode || pos.stockId);
-    if (!shortCode || pos.isCleared) {
+    if (!shortCode) {
       pos.openedAt = null;
       pos.isOpenedToday = false;
+      continue;
+    }
+
+    if (pos.isCleared || (Number(pos.weight) || 0) <= 0) {
+      pos.openedAt = null;
+      pos.isOpenedToday = false;
+      const closeTrade = findLatestCloseTrade(shortCode, allTrades);
+      const hasTodayClose = Boolean(closeTrade?.tradeTime && closeTrade.tradeTime >= todayStart);
+      pos.closedAt = hasTodayClose ? closeTrade.tradeTime : null;
+      if (hasTodayClose && closeTrade.price && closeTrade.price !== '--') {
+        pos.closePrice = closeTrade.price;
+      }
+      if (hasTodayClose && closeTrade.pl && isUnmaskedValue(String(closeTrade.pl))) {
+        pos.closedPlScale = String(closeTrade.pl).trim();
+      }
+      pos.isClearedToday = hasTodayClose || (Number(positionsFetchedAt) || 0) >= todayStart;
       continue;
     }
 
@@ -1234,6 +1271,14 @@ async function parseRepoList(data) {
       } else if (!currentPrice) {
         hadQuoteFailure = true;
       }
+    } else if (quote) {
+      // 当日已清仓个股同样复用批量行情中的现价与今日涨跌幅，供同构灰阶卡片展示
+      if (quote.currentPrice > 0) {
+        currentPrice = quote.currentPrice;
+      }
+      if (quote.dayChange) {
+        dayChange = quote.dayChange;
+      }
     }
 
     positions.push({
@@ -1329,19 +1374,19 @@ async function parseTradePage(data, jinNangId) {
     const apiBeforeScale = hasApiBefore ? Number(item.beforeScale) : null;
     const apiAfterScale = hasApiAfter ? Number(item.afterScale) : null;
 
-    // 初始分类（随后在 reconcileTradesWithPortfolio 中结合持仓股数与资产精确校准为 买入/加仓/减仓/清仓）
+    // 初始分类（随后在 reconcileTradesWithPortfolio 中结合持仓股数与资产精确校准为 建仓/加仓/减仓/清仓）
     let tradeCategory = 'other';
     let displayType = tradeTypeName || '调仓';
     if (rawDirection === 'buy') {
       tradeCategory = tradeTypeName === '加仓' || (apiBeforeScale && apiBeforeScale > 0) ? 'add' : 'open';
-      displayType = tradeCategory === 'add' ? '加仓' : '买入';
+      displayType = tradeCategory === 'add' ? '加仓' : '建仓';
     } else if (rawDirection === 'sell') {
       if (tradeTypeName === '清仓' || (apiAfterScale !== null && apiAfterScale <= 1 && (apiBeforeScale || 0) > 0)) {
         tradeCategory = 'close';
         displayType = '清仓';
       } else {
         tradeCategory = 'reduce';
-        displayType = tradeTypeName === '减仓' ? '减仓' : '卖出';
+        displayType = '减仓';
       }
     }
 
@@ -2201,14 +2246,16 @@ function collectSymbolsNeedingHeal(cache, jinNangList) {
   for (const jinNang of jinNangList) {
     const jnCache = cache[String(jinNang.id)];
     if (!jnCache) continue;
+    const fetchedToday = (Number(jnCache.positionsFetchedAt || jnCache.fetchedAt) || 0) >= getTodayStartTimestamp(now);
 
     for (const pos of (jnCache.positions || [])) {
       const shortCode = normalizeStockCode(pos.stockId || pos.stockCode);
       if (!shortCode) continue;
+      const isVisibleCleared = pos.isCleared && fetchedToday && pos.isClearedToday !== false;
       const needsName = !isUnmaskedValue(pos.stockName);
       const needsPrefix = !/^(SH|SZ|BJ)\d{6}$/i.test(pos.stockCode || '');
-      const needsPrice = inTrading && !pos.isCleared && !pos.currentPrice;
-      const needsDayChange = !pos.isCleared && !pos.dayChange;
+      const needsPrice = inTrading && (!pos.isCleared || isVisibleCleared) && !pos.currentPrice;
+      const needsDayChange = (!pos.isCleared || isVisibleCleared) && !pos.dayChange;
       if (needsName || needsPrefix || needsPrice || needsDayChange) {
         const fullCode = formatFullStockCode(shortCode, pos.stockId || pos.stockCode);
         const lastTry = healAttemptAt.get(fullCode) || 0;
@@ -2296,13 +2343,13 @@ function scheduleBackgroundHeal(symbols) {
               pos.industry = meta.ind_name;
               mutated = true;
             }
-            if (!pos.isCleared && quote?.dayChange && pos.dayChange !== quote.dayChange) {
+            if (quote?.dayChange && pos.dayChange !== quote.dayChange) {
               pos.dayChange = quote.dayChange;
               mutated = true;
             }
-            if (!pos.isCleared && !pos.currentPrice && quote?.currentPrice > 0) {
+            if (!pos.currentPrice && quote?.currentPrice > 0) {
               pos.currentPrice = quote.currentPrice;
-              if (!pos.costBasis && parsePercentValue(pos.gainLoss) !== null) {
+              if (!pos.isCleared && !pos.costBasis && parsePercentValue(pos.gainLoss) !== null) {
                 pos.costBasis = calculateCostBasis(quote.currentPrice, pos.gainLoss, {
                   stockCode: nextCode,
                   secType: quote?.secType || meta?.secType,
@@ -2422,11 +2469,37 @@ async function getAllData() {
 
       const filteredToday = allRecent.filter(t => (t.tradeTime || 0) >= todayStart);
 
-      positions[jnId] = rawPositions.map(pos => {
-        if (pos.isCleared || (pos.weight || 0) === 0) {
-          return { ...pos, isOpenedToday: false };
-        }
+      const positionsFetchedAt = jinNangCache.positionsFetchedAt || jinNangCache.fetchedAt || 0;
+      const mappedPositions = [];
+
+      for (const pos of rawPositions) {
         const shortCode = normalizeStockCode(pos.stockCode || pos.stockId);
+        if (pos.isCleared || (pos.weight || 0) === 0) {
+          const closeTrade = findLatestCloseTrade(shortCode, allRecent);
+          const hasTodayClose = Boolean(closeTrade?.tradeTime && closeTrade.tradeTime >= todayStart);
+          const isClearedToday = hasTodayClose || positionsFetchedAt >= todayStart;
+
+          // 严格保证仅展示今日清仓标的（跨夜/周末未刷新缓存中的旧清仓项自动过滤）
+          if (!isClearedToday) {
+            continue;
+          }
+
+          mappedPositions.push({
+            ...pos,
+            isCleared: true,
+            isOpenedToday: false,
+            isClearedToday: true,
+            closedAt: hasTodayClose ? closeTrade.tradeTime : (pos.closedAt || null),
+            closePrice: (hasTodayClose && closeTrade.price && closeTrade.price !== '--')
+              ? closeTrade.price
+              : (pos.closePrice || null),
+            closedPlScale: (hasTodayClose && closeTrade.pl && isUnmaskedValue(String(closeTrade.pl)))
+              ? String(closeTrade.pl).trim()
+              : (pos.closedPlScale || null),
+          });
+          continue;
+        }
+
         const { openTrade } = findCurrentHoldingCycle(shortCode, allRecent);
         const openedAt = openTrade?.tradeTime ?? pos.openedAt ?? null;
         let nextCostBasis = pos.costBasis;
@@ -2444,13 +2517,15 @@ async function getAllData() {
             priceHint: pos.currentPrice,
           }) ?? nextCostBasis;
         }
-        return {
+        mappedPositions.push({
           ...pos,
           costBasis: nextCostBasis,
           openedAt,
           isOpenedToday: Boolean(openedAt && openedAt >= todayStart),
-        };
-      });
+        });
+      }
+
+      positions[jnId] = mappedPositions;
       todayTrades[jnId] = filteredToday;
       recentTrades[jnId] = allRecent;
       summaries[jnId] = summary;

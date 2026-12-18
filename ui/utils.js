@@ -207,12 +207,43 @@
     return false;
   }
 
+  /**
+   * 统一计算账户总仓位文本（1位小数），确保卡片头部与概览浮层数值 100% 一致
+   */
+  function resolvePortfolioPosition(summary, positions) {
+    const hasPositionsArray = Array.isArray(positions);
+    if (hasPositionsArray) {
+      const active = positions.filter(p => p && !p.isCleared && (Number(p.weight) || 0) > 0);
+      if (active.length > 0) {
+        const sum = active.reduce((acc, p) => acc + (Number(p.weight) || 0), 0);
+        const pct = Math.min(100, Math.max(0, sum));
+        return { pct, display: `${pct.toFixed(1)}%`, activeCount: active.length };
+      }
+      if (positions.length > 0 || (summary && Number(summary.totalAsset) > 0)) {
+        return { pct: 0, display: '0.0%', activeCount: 0 };
+      }
+    }
+
+    const rawRatio = summary && summary.positionRatio !== undefined && summary.positionRatio !== null
+      ? String(summary.positionRatio).trim()
+      : '';
+    if (rawRatio && rawRatio !== '--' && !rawRatio.includes('*')) {
+      const num = Number(rawRatio.replace('%', '').replace(/^\+/, '').trim());
+      if (Number.isFinite(num) && num >= 0) {
+        const pct = Math.min(100, Math.max(0, num));
+        return { pct, display: `${pct.toFixed(1)}%`, activeCount: 0 };
+      }
+    }
+
+    return { pct: 0, display: '--', activeCount: 0 };
+  }
+
+  // 移除与 A股亏损绿、刷新警告橙撞色的主题，保留克制专业的冷色/中性金融主题
   const THEME_OPTIONS = [
+    { id: 'slate', label: '石墨灰', color: '#334155', tabGroupColor: 'grey' },
     { id: 'blue', label: '深海蓝', color: '#1a73e8', tabGroupColor: 'blue' },
     { id: 'teal', label: '青黛蓝', color: '#0891b2', tabGroupColor: 'cyan' },
-    { id: 'purple', label: '极光紫', color: '#7c3aed', tabGroupColor: 'purple' },
-    { id: 'green', label: '翡翠绿', color: '#059669', tabGroupColor: 'green' },
-    { id: 'orange', label: '琥珀橙', color: '#ea580c', tabGroupColor: 'orange' },
+    { id: 'purple', label: '极光紫', color: '#6d28d9', tabGroupColor: 'purple' },
   ];
 
   YKT_UI.utils = {
@@ -222,6 +253,7 @@
     formatMoney,
     parseSignedPercent,
     formatScaleBasisPoints,
+    resolvePortfolioPosition,
     getBeijingTodayStart,
     getBeijingParts,
     formatShortTime,

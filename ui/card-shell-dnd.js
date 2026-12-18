@@ -43,11 +43,31 @@
 
     const prevWrap = activePopoverWrap;
     activePopoverWrap = null;
-    prevWrap.classList?.remove('is-open', 'is-pinned');
+    prevWrap.classList?.remove('is-open', 'is-pinned', 'pop-upward');
     const cardEl = prevWrap.closest?.('.jinnang-section');
     if (cardEl && !cardEl.querySelector('.ykt-overview-trigger-wrap.is-open, .ykt-trades-trigger-wrap.is-open')) {
       cardEl.classList.remove('has-open-popover');
     }
+  }
+
+  function applyPopoverDirection(wrapEl) {
+    if (!wrapEl || typeof wrapEl.closest !== 'function') return;
+    const headerEl = wrapEl.closest('.ykt-jinnang-header');
+    if (!headerEl || typeof headerEl.getBoundingClientRect !== 'function') return;
+
+    const doc = headerEl.ownerDocument;
+    const win = doc?.defaultView || (typeof window !== 'undefined' ? window : null);
+    const viewHeight = win?.innerHeight || 800;
+    const mainEl = headerEl.closest('main');
+    const topBound = mainEl && typeof mainEl.getBoundingClientRect === 'function'
+      ? Math.max(0, mainEl.getBoundingClientRect().top)
+      : 48;
+
+    const rect = headerEl.getBoundingClientRect();
+    const spaceBelow = viewHeight - rect.bottom;
+    const spaceAbove = rect.top - topBound;
+    const shouldFlipUp = spaceBelow < 245 && spaceAbove > spaceBelow;
+    wrapEl.classList.toggle('pop-upward', shouldFlipUp);
   }
 
   function openPopoverWrap(wrapEl, { pin = false } = {}) {
@@ -58,11 +78,12 @@
     if (activePopoverWrap && activePopoverWrap !== wrapEl) {
       const prevWrap = activePopoverWrap;
       activePopoverWrap = null;
-      prevWrap.classList?.remove('is-open', 'is-pinned');
+      prevWrap.classList?.remove('is-open', 'is-pinned', 'pop-upward');
       const prevCard = prevWrap.closest?.('.jinnang-section');
       if (prevCard) prevCard.classList.remove('has-open-popover');
     }
 
+    applyPopoverDirection(wrapEl);
     activePopoverWrap = wrapEl;
     wrapEl.classList.add('is-open');
     if (pin) {
@@ -245,16 +266,17 @@
 
   function renderHeaderMetaInner(summary, positions, todayTrades, recentTrades) {
     const parts = [];
-    const activePositions = Array.isArray(positions)
-      ? positions.filter(p => p && !p.isCleared && (Number(p.weight) || 0) > 0)
-      : [];
-    const totalWeight = activePositions.reduce((sum, p) => sum + (Number(p.weight) || 0), 0);
+    const u = getUtils();
+    const posInfo = typeof u.resolvePortfolioPosition === 'function'
+      ? u.resolvePortfolioPosition(summary, positions)
+      : { pct: 0, display: '--', activeCount: 0 };
 
     if (YKT_UI.summaryPanel && typeof YKT_UI.summaryPanel.renderOverviewHeaderTrigger === 'function') {
       parts.push(
         YKT_UI.summaryPanel.renderOverviewHeaderTrigger(summary, {
-          totalWeight,
-          activeCount: activePositions.length,
+          positions,
+          totalWeight: posInfo.pct,
+          activeCount: posInfo.activeCount,
         })
       );
     }
@@ -263,85 +285,20 @@
       parts.push(YKT_UI.tradesPanel.renderTradesHeaderTrigger(todayTrades, recentTrades));
     }
 
+    let posStatText = '';
+    if (posInfo.activeCount > 0) {
+      posStatText = `${posInfo.activeCount}只 · 总仓位 ${posInfo.display}`;
+    } else if ((Array.isArray(positions) && positions.length > 0) || posInfo.display === '0.0%') {
+      posStatText = '空仓';
+    } else if (posInfo.display !== '--') {
+      posStatText = `总仓位 ${posInfo.display}`;
+    }
+
+    if (posStatText) {
+      parts.push(`<span class="ykt-header-pos-stat">${escapeHtml(posStatText)}</span>`);
+    }
+
     return parts.join('');
-  }
-
-  function countTodayTradeSignals(todayTrades) {
-    let buyCount = 0;
-    let sellCount = 0;
-    let validCount = 0;
-    if (!Array.isArray(todayTrades)) {
-      return { total: 0, buyCount: 0, sellCount: 0 };
-    }
-    const u = getUtils();
-    const todayStart = typeof u.getBeijingTodayStart === 'function' ? u.getBeijingTodayStart() : 0;
-
-    for (const t of todayTrades) {
-      if (!t) continue;
-      if (todayStart > 0 && Number(t.tradeTime) > 0 && Number(t.tradeTime) < todayStart) {
-        continue;
-      }
-      validCount += 1;
-      const cat = t.tradeCategory || '';
-      const typeText = String(t.tradeType || '');
-      if (cat === 'open' || cat === 'add' || /买|建仓|加仓/.test(typeText)) {
-        buyCount += 1;
-      } else if (cat === 'reduce' || cat === 'close' || /卖|减仓|清仓/.test(typeText)) {
-        sellCount += 1;
-      }
-    }
-    return { total: validCount, buyCount, sellCount };
-  }
-
-  function renderCollapsedRadarInner(summary, positions, todayTrades, fetchedAt) {
-    // 1. 今日收益胶囊
-    const yieldInfo = parseSignedPercent(summary?.dayYield, '--');
-    const yieldHtml =
-      `<span class="ykt-radar-yield is-${yieldInfo.state} ${yieldInfo.className}">` +
-        '<span class="ykt-radar-yield-label">今日</span>' +
-        `<span class="ykt-radar-yield-val">${escapeHtml(yieldInfo.display)}</span>` +
-      '</span>';
-
-    // 2. 仓位指标（纯文本展示，不显示无意义进度条）
-    const activePositions = Array.isArray(positions)
-      ? positions.filter(p => p && !p.isCleared && (Number(p.weight) || 0) > 0)
-      : [];
-    const activeCount = activePositions.length;
-    const rawWeight = activePositions.reduce((sum, p) => sum + (Number(p.weight) || 0), 0);
-    const clampedWeight = Math.min(100, Math.max(0, rawWeight));
-    const weightRounded = clampedWeight.toFixed(0);
-
-    const posHtml =
-      '<span class="ykt-radar-pos">' +
-        `<span class="ykt-radar-pos-text">${activeCount}只 · 仓位 ${weightRounded}%</span>` +
-      '</span>';
-
-    // 3. 今日调仓信号（严格按实际操作笔数统计）
-    const sig = countTodayTradeSignals(todayTrades);
-    let signalHtml;
-    if (sig.total > 0) {
-      let innerSignal;
-      if (sig.buyCount > 0 && sig.sellCount > 0) {
-        innerSignal = `<span class="is-buy">买${sig.buyCount}笔</span><span class="ykt-radar-sep">·</span><span class="is-sell">卖${sig.sellCount}笔</span>`;
-      } else if (sig.buyCount > 0) {
-        innerSignal = `<span class="is-buy">买${sig.buyCount}笔</span>`;
-      } else if (sig.sellCount > 0) {
-        innerSignal = `<span class="is-sell">卖${sig.sellCount}笔</span>`;
-      } else {
-        innerSignal = `${sig.total}笔调仓`;
-      }
-      signalHtml =
-        '<span class="ykt-radar-signal has-trades">' +
-          '<span class="ykt-radar-signal-dot" aria-hidden="true"></span>' +
-          innerSignal +
-        '</span>';
-    } else {
-      const syncLabel = formatSyncLabel(fetchedAt);
-      const syncAttr = syncLabel ? ` title="最近同步 ${escapeHtml(syncLabel)}"` : '';
-      signalHtml = `<span class="ykt-radar-signal is-empty"${syncAttr}>无调仓</span>`;
-    }
-
-    return `${yieldHtml}${posHtml}${signalHtml}`;
   }
 
   function extractCardMetrics(jnId, appState) {
@@ -361,7 +318,7 @@
   }
 
   /**
-   * 渲染完整锦囊卡片外壳（含拖拽把手、标题外链、单卡刷新、行内安全删除、折叠态高密雷达条与正文容器）
+   * 渲染完整锦囊卡片外壳（折叠与展开共用统一两行头部，消除重复雷达条）
    */
   function renderJinNangCard(jinNang, appState, innerSectionsHtml = '') {
     const jnId = String(jinNang?.id ?? '');
@@ -375,7 +332,6 @@
 
     const safeTooltip = escapeHtml(formatJinNangTooltip(jinNang, fetchedAt));
     const headerMetaHtml = renderHeaderMetaInner(summary, positions, todayTrades, recentTrades);
-    const radarInnerHtml = renderCollapsedRadarInner(summary, positions, todayTrades, fetchedAt);
 
     const rootClasses = [
       'jinnang-section',
@@ -386,23 +342,22 @@
     return (
       `<div class="${rootClasses}" data-id="${safeId}">` +
         `<div class="ykt-jinnang-header" data-id="${safeId}">` +
-          '<div class="ykt-jinnang-header-left">' +
-            `<span class="ykt-drag-handle" role="button" tabindex="0" data-id="${safeId}" title="按住上下拖拽调整顺序" aria-label="按住上下拖拽调整顺序">${GRIP_ICON_SVG}</span>` +
-            '<div class="ykt-jinnang-title-wrap">' +
+          '<div class="ykt-jinnang-header-top">' +
+            '<div class="ykt-jinnang-header-left">' +
+              `<span class="ykt-drag-handle" role="button" tabindex="0" data-id="${safeId}" title="按住上下拖拽调整顺序" aria-label="按住上下拖拽调整顺序">${GRIP_ICON_SVG}</span>` +
               `<h3 class="jinnang-title-link" data-id="${safeId}" title="${safeTooltip}">` +
                 `<span class="ykt-jinnang-title-text">${displayName}</span>` +
                 EXTERNAL_LINK_ICON_SVG +
               '</h3>' +
-              `<div class="ykt-card-header-meta">${headerMetaHtml}</div>` +
+            '</div>' +
+            '<div class="ykt-jinnang-actions">' +
+              `<button type="button" class="ykt-icon-btn refresh-btn${isRefreshing ? ' is-spinning' : ''}" data-id="${safeId}" title="刷新此锦囊" aria-label="刷新此锦囊">${getRefreshIconSvg(isRefreshing)}</button>` +
+              `<button type="button" class="ykt-icon-btn collapse-btn${isCollapsed ? ' is-collapsed' : ''}" data-id="${safeId}" title="折叠/展开" aria-expanded="${!isCollapsed}" aria-label="折叠/展开">${COLLAPSE_CHEVRON_SVG}</button>` +
+              `<span class="ykt-delete-slot" data-id="${safeId}">${renderDeleteControlHtml(safeId, isConfirming)}</span>` +
             '</div>' +
           '</div>' +
-          '<div class="ykt-jinnang-actions">' +
-            `<button type="button" class="ykt-icon-btn refresh-btn${isRefreshing ? ' is-spinning' : ''}" data-id="${safeId}" title="刷新此锦囊" aria-label="刷新此锦囊">${getRefreshIconSvg(isRefreshing)}</button>` +
-            `<button type="button" class="ykt-icon-btn collapse-btn${isCollapsed ? ' is-collapsed' : ''}" data-id="${safeId}" title="折叠/展开" aria-expanded="${!isCollapsed}" aria-label="折叠/展开">${COLLAPSE_CHEVRON_SVG}</button>` +
-            `<span class="ykt-delete-slot" data-id="${safeId}">${renderDeleteControlHtml(safeId, isConfirming)}</span>` +
-          '</div>' +
+          `<div class="ykt-card-header-meta">${headerMetaHtml}</div>` +
         '</div>' +
-        `<div class="ykt-collapsed-radar" data-id="${safeId}" aria-hidden="${!isCollapsed}" title="点击展开锦囊详情">${radarInnerHtml}</div>` +
         `<div class="ykt-jinnang-content${isCollapsed ? '' : ' expanded'}">${innerSectionsHtml ?? ''}</div>` +
       '</div>'
     );
@@ -498,17 +453,7 @@
       contentEl.classList.toggle('expanded', !isCollapsed);
     }
 
-    // 5. 折叠态雷达摘要条
-    const radarEl = cardEl.querySelector('.ykt-collapsed-radar');
-    if (radarEl) {
-      radarEl.setAttribute('aria-hidden', String(!isCollapsed));
-      const nextRadarHtml = renderCollapsedRadarInner(summary, positions, todayTrades, fetchedAt);
-      if (radarEl.innerHTML !== nextRadarHtml) {
-        radarEl.innerHTML = nextRadarHtml;
-      }
-    }
-
-    // 6. 删除确认状态（保留 .ykt-jinnang-content 不受影响）
+    // 5. 删除确认状态（保留 .ykt-jinnang-content 不受影响）
     updateDeleteSlotInCard(cardEl, safeId, isConfirming);
   }
 
@@ -702,18 +647,7 @@
       return true;
     }
 
-    // 5. 点击高密折叠雷达条 -> 展开卡片
-    const radarEl = el.closest('.ykt-collapsed-radar');
-    if (radarEl) {
-      e?.preventDefault?.();
-      e?.stopPropagation?.();
-      const cardEl = radarEl.closest('.jinnang-section');
-      const jnId = getJinNangIdFromEl(radarEl, cardEl);
-      if (jnId) callbacks.onToggleCollapse?.(cardEl, jnId);
-      return true;
-    }
-
-    // 6. 点击卡片头部空白区域（排除把手与右侧操作按钮组） -> 切换折叠
+    // 5. 点击卡片头部空白区域（排除把手与右侧操作按钮组） -> 切换折叠
     const headerEl = el.closest('.ykt-jinnang-header');
     if (headerEl && !el.closest('.ykt-jinnang-actions')) {
       e?.stopPropagation?.();

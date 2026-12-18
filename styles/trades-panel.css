@@ -29,10 +29,47 @@
   transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
-.ykt-trades-pill.has-today {
-  color: #c2410c;
-  background: #fff7ed;
-  border-color: #fed7aa;
+.ykt-trades-pill.has-today.is-buy {
+  color: #dc2626;
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.ykt-trades-pill.has-today.is-sell {
+  color: #15803d;
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+}
+
+.ykt-trades-pill.has-today.is-close {
+  color: #334155;
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+.ykt-trades-pill.has-today.is-mixed,
+.ykt-trades-pill.has-today.is-neutral {
+  color: #334155;
+  background: #ffffff;
+  border-color: #cbd5e1;
+}
+
+.ykt-trade-pill-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.ykt-trades-pill .pill-buy-num {
+  color: #dc2626;
+  font-weight: 700;
+}
+
+.ykt-trades-pill .pill-sell-num {
+  color: #059669;
+  font-weight: 700;
 }
 
 .ykt-trades-pill.is-empty {
@@ -92,6 +129,18 @@
   height: 22px;
 }
 
+/* 靠近视口底沿时自动向上展开，杜绝底部截断 */
+.ykt-trades-trigger-wrap.pop-upward .ykt-trades-popover {
+  top: auto;
+  bottom: calc(100% + 4px);
+  transform: translateY(4px);
+}
+
+.ykt-trades-trigger-wrap.pop-upward .ykt-trades-popover::before {
+  top: 100%;
+  height: 22px;
+}
+
 .ykt-trades-trigger-wrap.is-open .ykt-trades-popover,
 .ykt-trades-pill:focus-visible + .ykt-trades-popover {
   opacity: 1;
@@ -101,7 +150,7 @@
 }
 
 .ykt-trades-trigger-wrap.is-pinned .ykt-trades-pill {
-  box-shadow: 0 0 0 2px rgba(249, 115, 22, 0.22);
+  box-shadow: 0 0 0 2px var(--theme-btn-bg, rgba(26, 115, 232, 0.16));
 }
 
 .ykt-trades-popover-head {
@@ -151,6 +200,24 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-right: 2px;
+}
+
+.ykt-trades-section-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 1px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #dc2626;
+  letter-spacing: 0.02em;
+}
+
+.ykt-trades-section-label::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: rgba(252, 165, 165, 0.45);
 }
 
 .ykt-trades-history-divider {
@@ -450,37 +517,7 @@
   text-overflow: ellipsis;
 }
 
-/* 右侧时间戳与最近模式下的今日标识 */
-.ykt-trade-time-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
-.ykt-trade-today-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 1px 4.5px;
-  border-radius: 4px;
-  font-size: 9.5px;
-  font-weight: 600;
-  line-height: 1.25;
-  color: #dc2626;
-  background: #fef2f2;
-  border: 1px solid rgba(239, 68, 68, 0.22);
-  white-space: nowrap;
-}
-
-.ykt-trade-today-tag .today-dot {
-  width: 4px;
-  height: 4px;
-  border-radius: 999px;
-  background: #ef4444;
-  flex-shrink: 0;
-}
-
+/* 右侧时间戳 */
 .ykt-trade-time {
   font-size: 11px;
   color: #94a3b8;
@@ -571,52 +608,4 @@
   color: #64748b;
   background: #f1f5f9;
   border-color: #e2e8f0;
-}
-
-/* 展开态无记录占位 */
-.ykt-trades-empty {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 12px 14px;
-  border-radius: 9px;
-  background: #f8fafc;
-  border: 1px dashed #e2e8f0;
-  color: #94a3b8;
-  font-size: 12px;
-}
-
-.ykt-trades-empty-main {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: #94a3b8;
-}
-
-.ykt-trades-empty-icon {
-  width: 14px;
-  height: 14px;
-  color: #cbd5e1;
-  flex-shrink: 0;
-}
-
-.ykt-trades-empty-switch {
-  padding: 2px 7px;
-  border-radius: 5px;
-  border: 1px solid #e2e8f0;
-  background: #ffffff;
-  color: #475569;
-  font-size: 11px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
-}
-
-.ykt-trades-empty-switch:hover {
-  border-color: #cbd5e1;
-  background: #f1f5f9;
-  color: #0f172a;
 }

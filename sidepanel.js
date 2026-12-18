@@ -37,9 +37,6 @@ const appState = {
     addDrawerOpen: false,
     currentTabJinNangId: null,
     pendingDeleteId: null,
-    positionSortBy: {},
-    clearedExpanded: {},
-    tradeViewMode: {},
   },
 };
 
@@ -403,27 +400,11 @@ function renderUIIncremental() {
 
 function renderCardInnerSections(jinNang) {
   const jnId = String(jinNang.id);
-  const summary = appState.summaries?.[jnId] || null;
   const positions = appState.positions?.[jnId] || [];
-  const todayTrades = appState.todayTrades?.[jnId] || [];
 
-  const activePositions = positions.filter(p => p && !p.isCleared && (Number(p.weight) || 0) > 0);
-  const totalWeight = activePositions.reduce((sum, pos) => sum + (Number(pos.weight) || 0), 0);
-
-  const summaryHtml = window.YKT_UI?.summaryPanel
-    ? window.YKT_UI.summaryPanel.renderSummarySection(summary, {
-        totalWeight,
-        activeCount: activePositions.length,
-      })
-    : '';
-  const positionsHtml = window.YKT_UI?.positionsPanel
+  return window.YKT_UI?.positionsPanel
     ? window.YKT_UI.positionsPanel.renderPositionsSection(positions, jnId, appState)
     : '';
-  const tradesHtml = window.YKT_UI?.tradesPanel
-    ? window.YKT_UI.tradesPanel.renderTradesSection(todayTrades, jnId, appState)
-    : '';
-
-  return `${summaryHtml}${positionsHtml}${tradesHtml}`;
 }
 
 function renderJinNangList() {
@@ -773,9 +754,6 @@ async function removeJinNangConfirmed(jinNangId) {
   latestRequestSeq += 1;
 
   appState.collapsedJinNang.delete(idStr);
-  delete appState.uiState.positionSortBy[idStr];
-  delete appState.uiState.clearedExpanded[idStr];
-  delete appState.uiState.tradeViewMode[idStr];
   if (String(appState.uiState.pendingDeleteId ?? '') === idStr) {
     appState.uiState.pendingDeleteId = null;
   }
@@ -874,8 +852,14 @@ function getTabGroupColorForTheme(themeId) {
   return matched?.tabGroupColor || 'blue';
 }
 
+function normalizeSupportedTheme(themeId) {
+  const validIds = new Set((window.YKT_UI?.utils?.THEME_OPTIONS || []).map(o => o.id));
+  if (themeId && validIds.has(themeId)) return themeId;
+  return DEFAULT_THEME;
+}
+
 function applyTheme(themeId) {
-  const nextTheme = themeId || DEFAULT_THEME;
+  const nextTheme = normalizeSupportedTheme(themeId);
   appState.theme = nextTheme;
   document.documentElement.setAttribute('data-theme', nextTheme);
 }

@@ -38,9 +38,18 @@
   font-weight: 700;
 }
 
-.ykt-overview-pill-sep {
-  opacity: 0.45;
-  margin: 0 0.5px;
+.ykt-pill-chevron {
+  width: 10px;
+  height: 10px;
+  opacity: 0.6;
+  flex-shrink: 0;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+
+.ykt-overview-trigger-wrap.is-open .ykt-pill-chevron,
+.ykt-trades-trigger-wrap.is-open .ykt-pill-chevron {
+  transform: rotate(180deg);
+  opacity: 0.95;
 }
 
 .ykt-overview-pill.is-profit {
@@ -92,6 +101,18 @@
   top: -22px;
   left: 0;
   right: 0;
+  height: 22px;
+}
+
+/* 靠近窗口底部时自动向上翻转展开，避免视口截断 */
+.ykt-overview-trigger-wrap.pop-upward .ykt-overview-popover {
+  top: auto;
+  bottom: calc(100% + 4px);
+  transform: translateY(4px);
+}
+
+.ykt-overview-trigger-wrap.pop-upward .ykt-overview-popover::before {
+  top: 100%;
   height: 22px;
 }
 
@@ -469,20 +490,4 @@
   height: 11px;
   flex-shrink: 0;
   color: #64748b;
-}
-
-.ykt-quant-chip.is-winrate .ykt-quant-chip-icon {
-  color: #d97706;
-}
-
-.ykt-quant-chip.is-drawdown .ykt-quant-chip-icon {
-  color: #64748b;
-}
-
-.ykt-quant-chip.is-trades .ykt-quant-chip-icon {
-  color: var(--theme-primary, #1a73e8);
-}
-
-.ykt-quant-chip.is-available .ykt-quant-chip-icon {
-  color: #0d9488;
 }

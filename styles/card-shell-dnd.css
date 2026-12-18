@@ -54,29 +54,37 @@
 }
 
 /* ============================================
-   卡片头部：拖拽把手 + 标题外链 + 状态微标 + 操作区
+   卡片头部：固定两行规整结构（展开与折叠态完全复用）
+   第一行：抓手 + 锦囊标题外链 ↔ 右侧操作按钮
+   第二行：概览胶囊 + 调仓胶囊 ↔ 右侧统一总仓位
    ============================================ */
 
 .ykt-jinnang-header {
   position: relative;
   border-radius: 12px 12px 0 0;
-  padding: 9px 10px 9px 7px;
+  padding: 8px 10px 8px 7px;
   background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
   border-bottom: 1px solid #e8edf4;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  flex-direction: column;
+  gap: 5px;
   cursor: pointer;
   user-select: none;
   transition: background 0.15s ease, border-color 0.15s ease;
 }
 
 .jinnang-section.is-collapsed .ykt-jinnang-header {
-  padding-top: 7px;
-  padding-bottom: 7px;
+  border-radius: 12px;
+  border-bottom-color: transparent;
   background: #ffffff;
-  border-bottom: 1px dashed #edf2f7;
+}
+
+.ykt-jinnang-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
 }
 
 .ykt-jinnang-header-left {
@@ -90,7 +98,7 @@
 /* 6点抓手图标 */
 .ykt-drag-handle {
   width: 18px;
-  height: 24px;
+  height: 22px;
   border-radius: 5px;
   display: inline-flex;
   align-items: center;
@@ -126,17 +134,7 @@
   pointer-events: none;
 }
 
-/* 标题与展开态同步/调仓微标 */
-.ykt-jinnang-title-wrap {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 7px;
-  flex: 1;
-  min-width: 0;
-}
-
-.ykt-jinnang-title-wrap .jinnang-title-link {
+.ykt-jinnang-header-left .jinnang-title-link {
   display: inline-flex;
   align-items: center;
   gap: 3.5px;
@@ -146,7 +144,7 @@
   font-size: 13.5px;
   font-weight: 600;
   color: #0f172a;
-  line-height: 1.35;
+  line-height: 1.3;
   cursor: pointer;
   text-decoration: none;
   transition: color 0.15s ease;
@@ -165,63 +163,43 @@
   color: #94a3b8;
   opacity: 0.32;
   flex-shrink: 0;
-  transform: translate(0, 0);
   transition: opacity 0.15s ease, color 0.15s ease, transform 0.15s ease;
 }
 
-.ykt-jinnang-title-wrap .jinnang-title-link:hover {
+.ykt-jinnang-header-left .jinnang-title-link:hover {
   color: var(--theme-primary, #1a73e8);
   text-decoration: none;
 }
 
-.ykt-jinnang-title-wrap .jinnang-title-link:hover .ykt-external-link-icon {
+.ykt-jinnang-header-left .jinnang-title-link:hover .ykt-external-link-icon {
   opacity: 1;
   color: var(--theme-primary, #1a73e8);
   transform: translate(1px, -1px);
 }
 
-/* 展开态标题旁辅助信息（同步时间 + 今日调仓胶囊） */
+/* 第二行：概览胶囊 + 调仓胶囊 + 右对齐总仓位 */
 .ykt-card-header-meta {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 5px;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: 4px 5px;
+  padding-left: 22px;
+  min-width: 0;
   font-variant-numeric: tabular-nums;
 }
 
-.ykt-card-header-meta:empty,
-.jinnang-section.is-collapsed .ykt-card-header-meta {
+.ykt-card-header-meta:empty {
   display: none;
 }
 
-.ykt-card-sync-time {
+.ykt-header-pos-stat {
+  margin-left: auto;
   font-size: 11px;
   font-weight: 500;
-  color: #94a3b8;
-  line-height: 1.2;
-}
-
-.ykt-card-trade-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 6px;
-  border-radius: 9999px;
-  font-size: 10.5px;
-  font-weight: 600;
-  line-height: 1.3;
-  color: #c2410c;
-  background: #fff7ed;
-  border: 1px solid #fed7aa;
+  color: #64748b;
+  line-height: 1.25;
   white-space: nowrap;
-}
-
-.ykt-card-trade-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #f97316;
-  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ============================================
@@ -327,166 +305,11 @@
 }
 
 /* ============================================
-   高密折叠态雷达摘要条 (.ykt-collapsed-radar)
-   ============================================ */
-
-.ykt-collapsed-radar {
-  display: none;
-  align-items: center;
-  justify-content: space-between;
-  gap: 7px;
-  padding: 6.5px 11px 7.5px 11px;
-  background: #f8fafc;
-  border-radius: 0 0 12px 12px;
-  cursor: pointer;
-  user-select: none;
-  font-variant-numeric: tabular-nums;
-  transition: background-color 0.15s ease;
-}
-
-.jinnang-section.is-collapsed .ykt-collapsed-radar {
-  display: flex;
-}
-
-.ykt-collapsed-radar:hover {
-  background: #f1f5f9;
-}
-
-/* 1. 今日收益胶囊 */
-.ykt-radar-yield {
-  display: inline-flex;
-  align-items: center;
-  gap: 3.5px;
-  padding: 2px 6.5px;
-  border-radius: 6px;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.3;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.ykt-radar-yield-label {
-  font-weight: 500;
-  opacity: 0.82;
-}
-
-.ykt-radar-yield-val {
-  font-weight: 700;
-}
-
-.ykt-radar-yield.is-profit,
-.ykt-radar-yield.positive {
-  color: #dc2626;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-}
-
-.ykt-radar-yield.is-loss,
-.ykt-radar-yield.negative {
-  color: #15803d;
-  background: #f0fdf4;
-  border: 1px solid #bbf7d0;
-}
-
-.ykt-radar-yield.is-flat,
-.ykt-radar-yield.flat {
-  color: #475569;
-  background: #eef2f6;
-  border: 1px solid #dbe3ee;
-}
-
-/* 2. 仓位指标 + 28px 微型进度条 */
-.ykt-radar-pos {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11px;
-  font-weight: 500;
-  color: #475569;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.ykt-radar-pos-text {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.ykt-radar-pos-bar {
-  width: 28px;
-  height: 4.5px;
-  border-radius: 9999px;
-  background: #e2e8f0;
-  overflow: hidden;
-  flex-shrink: 0;
-}
-
-.ykt-radar-pos-fill {
-  display: block;
-  height: 100%;
-  border-radius: 9999px;
-  background: var(--theme-primary, #1a73e8);
-  transition: width 0.25s ease;
-}
-
-/* 3. 今日调仓信号 */
-.ykt-radar-signal {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: 11px;
-  line-height: 1.3;
-  white-space: nowrap;
-  flex-shrink: 0;
-  margin-left: auto;
-}
-
-.ykt-radar-signal.is-empty {
-  color: #94a3b8;
-  font-weight: 500;
-}
-
-.ykt-radar-signal.has-trades {
-  padding: 1.5px 6px;
-  border-radius: 9999px;
-  background: #fff7ed;
-  border: 1px solid #fed7aa;
-  color: #c2410c;
-  font-weight: 600;
-}
-
-.ykt-radar-signal-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #f97316;
-  flex-shrink: 0;
-  animation: yktRadarPulse 2s ease-in-out infinite;
-}
-
-.ykt-radar-signal .is-buy {
-  color: #dc2626;
-}
-
-.ykt-radar-signal .is-sell {
-  color: #15803d;
-}
-
-.ykt-radar-sep {
-  color: #cbd5e1;
-  margin: 0 0.5px;
-}
-
-/* ============================================
    卡片内容区与刷新态增强
    ============================================ */
 
 .ykt-jinnang-content {
-  padding: 12px 13px 13px;
+  padding: 9px 9px 10px;
   display: none;
 }
 
@@ -496,10 +319,6 @@
 
 .jinnang-section.refreshing .ykt-jinnang-header .jinnang-title-link {
   color: #c2410c;
-}
-
-.jinnang-section.refreshing .ykt-collapsed-radar {
-  background: linear-gradient(90deg, #fffaf5 0%, #fff7ed 100%);
 }
 
 /* ============================================

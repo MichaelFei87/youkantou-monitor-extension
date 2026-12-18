@@ -1,126 +1,17 @@
 /* ============================================
-   有看投锦囊监控 - 当前持仓与已清仓面板样式
+   有看投锦囊监控 - 持仓双列网格与已清仓手风琴样式
    (styles/positions-panel.css)
-   零截断分层卡片 · 行业胶囊 · 仓位/盈亏排序 · 已清仓折叠收纳
+   白底微边线低噪设计 · 单行严格水平对齐 · 悬停现价/成本
    ============================================ */
 
 .ykt-positions-block {
   margin-bottom: 0;
 }
 
-/* ============================================
-   1. 区块头部：统计量条 + 排序切换胶囊
-   ============================================ */
-
-.ykt-positions-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px 8px;
-  margin-bottom: 9px;
-}
-
-.ykt-positions-heading-left {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 7px;
-  min-width: 0;
-}
-
-.ykt-positions-header .ykt-section-title {
-  margin-bottom: 0;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ykt-text-primary, #334155);
-  line-height: 1.3;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.ykt-positions-header .ykt-section-stats {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--ykt-text-muted, #64748b);
-  font-variant-numeric: tabular-nums;
-  line-height: 1.2;
-}
-
-/* 32px 迷你总仓位量条 */
-.ykt-total-weight-gauge {
-  display: inline-flex;
-  align-items: center;
-  width: 32px;
-  height: 5px;
-  border-radius: 9999px;
-  background: #e2e8f0;
-  overflow: hidden;
-  flex-shrink: 0;
-}
-
-.ykt-total-weight-gauge-fill {
-  height: 100%;
-  border-radius: 9999px;
-  background: linear-gradient(90deg, #64748b 0%, #334155 100%);
-  transition: width 0.25s ease;
-}
-
-/* 排序切换胶囊组 (去蓝降噪，中性石板灰分段器) */
-.ykt-pos-sort-tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 7px;
-  background: #f1f5f9;
-  border: 1px solid rgba(226, 232, 240, 0.85);
-  flex-shrink: 0;
-}
-
-.ykt-pos-sort-btn {
-  appearance: none;
-  border: none;
-  background: transparent;
-  color: #64748b;
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1.25;
-  padding: 2.5px 8px;
-  border-radius: 5px;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.ykt-pos-sort-btn:hover {
-  color: #0f172a;
-}
-
-.ykt-pos-sort-btn:focus-visible {
-  outline: 2px solid #94a3b8;
-  outline-offset: 1px;
-}
-
-.ykt-pos-sort-btn.active {
-  background: #ffffff;
-  color: #0f172a;
-  font-weight: 600;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
-}
-
-/* ============================================
-   2. 在持股票双列网格与零截断四层卡片
-   ============================================ */
-
 .ykt-positions-block .ykt-positions-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 7px;
 }
 
 @media (max-width: 288px) {
@@ -133,61 +24,51 @@
 .ykt-position-card.active-holding {
   position: relative;
   background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 10px;
-  padding: 8px 8.5px;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  border: 1px solid #e2e8f0;
+  border-left-width: 2.5px;
+  border-radius: 9px;
+  padding: 7.5px 7.5px 7px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4.5px;
   min-width: 0;
-  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
 }
 
-/* A股盈利语义：红框 + 顶部微暖渐变 */
+/* 仅用左侧细边线表达持仓盈亏方向，保持白色卡片底面干净，让持仓盈亏与今日涨跌红绿数字对比最清晰 */
 .ykt-positions-block .ykt-position-card.active-holding.is-profit,
 .ykt-position-card.active-holding.is-profit {
-  background: linear-gradient(180deg, #fff5f5 0%, #ffffff 52%);
-  border-color: #fca5a5;
+  border-left-color: #ef4444;
 }
 
-.ykt-positions-block .ykt-position-card.active-holding.is-profit:hover,
-.ykt-position-card.active-holding.is-profit:hover {
-  transform: translateY(-1px);
-  border-color: #ef4444;
-  box-shadow: 0 4px 12px rgba(239, 68, 68, 0.1);
-}
-
-/* A股亏损语义：绿框 + 顶部微冷薄荷渐变 */
 .ykt-positions-block .ykt-position-card.active-holding.is-loss,
 .ykt-position-card.active-holding.is-loss {
-  background: linear-gradient(180deg, #f2fdf6 0%, #ffffff 52%);
-  border-color: #86efac;
+  border-left-color: #10b981;
 }
 
-.ykt-positions-block .ykt-position-card.active-holding.is-loss:hover,
-.ykt-position-card.active-holding.is-loss:hover {
-  transform: translateY(-1px);
-  border-color: #10b981;
-  box-shadow: 0 4px 12px rgba(16, 185, 129, 0.1);
-}
-
-/* 平盘语义 (0.00%)：中性石板灰边框 */
 .ykt-positions-block .ykt-position-card.active-holding.is-flat,
 .ykt-position-card.active-holding.is-flat {
-  background: linear-gradient(180deg, #f8fafc 0%, #ffffff 52%);
-  border-color: #cbd5e1;
+  border-left-color: #cbd5e1;
 }
 
-.ykt-positions-block .ykt-position-card.active-holding.is-flat:hover,
-.ykt-position-card.active-holding.is-flat:hover {
+.ykt-positions-block .ykt-position-card.active-holding:hover,
+.ykt-position-card.active-holding:hover {
   transform: translateY(-1px);
-  border-color: #94a3b8;
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+  border-color: #cbd5e1;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.065);
 }
 
-/* --- Row 1: 股票名称 + 纯文本仓位占比 --- */
+.ykt-position-card.active-holding.is-profit:hover {
+  border-left-color: #dc2626;
+}
+
+.ykt-position-card.active-holding.is-loss:hover {
+  border-left-color: #059669;
+}
+
+/* --- Row 1: 股票名称 + 今日建仓“新”微标 ↔ 仓位胶囊 --- */
 .pos-row-primary {
   display: flex;
   align-items: center;
@@ -196,10 +77,17 @@
   min-width: 0;
 }
 
-.ykt-position-card.active-holding .stock-name {
+.stock-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   flex: 1;
   min-width: 0;
-  font-size: 13px;
+}
+
+.ykt-position-card.active-holding .stock-name {
+  min-width: 0;
+  font-size: 12.5px;
   font-weight: 700;
   color: #0f172a;
   line-height: 1.3;
@@ -210,15 +98,15 @@
 
 .ykt-position-card.active-holding .weight-pill {
   flex-shrink: 0;
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 600;
   color: #475569;
-  background: rgba(241, 245, 249, 0.9);
-  border: 1px solid rgba(203, 213, 225, 0.7);
-  border-radius: 5px;
-  padding: 1px 4.5px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 4px;
+  padding: 1px 4px;
   line-height: 1.25;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -238,14 +126,14 @@
   color: #64748b;
 }
 
-/* --- Row 2: 股票代码(左) + 新建仓/行业胶囊(严格右对齐) --- */
+/* --- Row 2: 股票代码(左) ↔ 行业胶囊(右，固定单行不折行) --- */
 .pos-row-meta {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 3px 4px;
-  min-height: 18px;
+  flex-wrap: nowrap;
+  gap: 4px;
+  min-height: 17px;
   min-width: 0;
 }
 
@@ -261,18 +149,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 3px;
   min-width: 0;
 }
 
 .ykt-position-card.active-holding .stock-code {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 500;
   color: #64748b;
   line-height: 1.25;
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.01em;
 }
 
 /* 复制股票代码微交互按钮（隐藏时不占流式宽度，避免挤压右侧行业胶囊换行） */
@@ -363,60 +248,51 @@
   transform: translateX(-50%) translateY(0);
 }
 
-/* 新建仓标识 - 保留天蓝色胶囊 */
+/* 今日建仓紧凑微标（放在股票名右侧，低噪冷石板色，保证第二行永远单行对齐） */
 .new-position-tag {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 9.5px;
-  line-height: 1.2;
-  font-weight: 600;
-  color: #0284c7;
-  background: linear-gradient(135deg, #e0f2fe 0%, #bae6fd 100%);
-  border: 1px solid #7dd3fc;
-  border-radius: 9999px;
-  padding: 1px 5.5px;
+  font-size: 9px;
+  line-height: 1;
+  font-weight: 700;
+  color: #0369a1;
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  border-radius: 4px;
+  padding: 2px 3.5px;
   white-space: nowrap;
   flex-shrink: 0;
 }
 
 /* 所属行业胶囊 - 克制石板灰 */
 .stock-industry-tag {
-  display: inline-flex;
-  align-items: center;
-  font-size: 9px;
+  display: block;
+  font-size: 9.5px;
   line-height: 1.25;
   font-weight: 500;
   color: #475569;
   background: #f1f5f9;
   border: 1px solid #e2e8f0;
   border-radius: 9999px;
-  padding: 1px 5px;
-  max-width: 82px;
+  padding: 0.5px 5px;
+  max-width: 84px;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  flex-shrink: 0;
 }
 
 /* --- Row 3: 持仓盈亏 vs 今日涨跌 双指标明确区分 --- */
 .pos-metrics-row {
   margin-top: 2px;
-  padding-top: 6px;
-  border-top: 1px dashed rgba(203, 213, 225, 0.65);
+  padding-top: 5.5px;
+  border-top: 1px dashed #e2e8f0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
   font-variant-numeric: tabular-nums;
-}
-
-.ykt-position-card.active-holding.is-profit .pos-metrics-row {
-  border-top-color: rgba(252, 165, 165, 0.45);
-}
-
-.ykt-position-card.active-holding.is-loss .pos-metrics-row {
-  border-top-color: rgba(134, 239, 172, 0.55);
 }
 
 .pos-metric-col {
@@ -535,202 +411,49 @@
 }
 
 /* ============================================
-   3. 已清仓折叠手风琴与紧凑虚线卡片
+   今日清仓同构卡片（与在持卡片完全一致的三行布局，通过灰阶底色、虚线边框、Alpha透明度与“今日清仓”标签区分）
    ============================================ */
 
-.ykt-cleared-section {
-  margin-top: 10px;
-}
-
-.ykt-cleared-toggle {
-  appearance: none;
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: 8px;
+.ykt-positions-block .ykt-position-card.active-holding.is-cleared,
+.ykt-position-card.active-holding.is-cleared {
   background: #f8fafc;
   border: 1px dashed #cbd5e1;
+  border-left: 2.5px solid #94a3b8;
+  box-shadow: none;
+  opacity: 0.62;
+  transition: opacity 0.16s ease, background-color 0.16s ease, border-color 0.16s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.ykt-positions-block .ykt-position-card.active-holding.is-cleared:hover,
+.ykt-position-card.active-holding.is-cleared:hover,
+.ykt-position-card.active-holding.is-cleared:focus-within {
+  opacity: 0.94;
+  background: #ffffff;
+  border-style: solid;
+  border-color: #cbd5e1;
+  border-left-color: #64748b;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.06);
+}
+
+.ykt-position-card.active-holding.is-cleared .stock-name {
   color: #475569;
-  cursor: pointer;
-  user-select: none;
-  text-align: left;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-}
-
-.ykt-cleared-toggle:hover {
-  background: #f1f5f9;
-  border-color: #94a3b8;
-  color: #1e293b;
-}
-
-.ykt-cleared-toggle:focus-visible {
-  outline: 2px solid #94a3b8;
-  outline-offset: 1px;
-}
-
-.ykt-cleared-toggle-left {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-}
-
-.ykt-cleared-title {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: #475569;
-  font-variant-numeric: tabular-nums;
-}
-
-.ykt-cleared-wl-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 1px 6px;
-  border-radius: 9999px;
-  background: #eef2f6;
-  border: 1px solid #e2e8f0;
-  font-size: 10.5px;
-  font-weight: 500;
-  line-height: 1.25;
-  font-variant-numeric: tabular-nums;
-  color: #64748b;
-}
-
-.ykt-cleared-wl-pill .wl-win.has-val {
-  color: #dc2626;
   font-weight: 600;
 }
 
-.ykt-cleared-wl-pill .wl-loss.has-val {
-  color: #16a34a;
-  font-weight: 600;
-}
-
-.ykt-cleared-wl-pill .wl-sep {
-  color: #94a3b8;
-}
-
-.ykt-cleared-toggle-right {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+.ykt-position-card.active-holding.is-cleared .cleared-pill {
   flex-shrink: 0;
-  font-size: 10.5px;
-  color: #94a3b8;
-}
-
-.ykt-cleared-toggle:hover .ykt-cleared-toggle-right {
-  color: #64748b;
-}
-
-.ykt-cleared-chevron {
-  width: 14px;
-  height: 14px;
-  color: currentColor;
-  flex-shrink: 0;
-  transition: transform 0.2s ease;
-}
-
-.ykt-cleared-toggle.is-expanded .ykt-cleared-chevron {
-  transform: rotate(180deg);
-}
-
-.ykt-positions-block .ykt-cleared-list {
-  margin-top: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.ykt-positions-block .ykt-position-card.cleared,
-.ykt-position-card.cleared {
-  background: #f1f5f9;
-  border: 1px dashed #cbd5e1;
-  border-radius: 8px;
-  padding: 6px 10px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
-}
-
-.ykt-positions-block .ykt-position-card.cleared:hover,
-.ykt-position-card.cleared:hover {
-  background: #e8eef5;
-  border-color: #94a3b8;
-}
-
-.ykt-position-card.cleared .cleared-left {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-  flex: 1;
-}
-
-.ykt-position-card.cleared .cleared-tag {
-  display: inline-flex;
-  align-items: center;
   font-size: 9.5px;
-  line-height: 1.2;
+  font-weight: 600;
   color: #475569;
-  background: #dbe2ec;
+  background: #e2e8f0;
+  border: 1px solid #cbd5e1;
   border-radius: 4px;
-  padding: 1.5px 5px;
-  font-weight: 600;
+  padding: 1px 4.5px;
+  line-height: 1.25;
   white-space: nowrap;
-  flex-shrink: 0;
 }
 
-.ykt-position-card.cleared .stock-name {
-  font-size: 12px;
-  font-weight: 600;
-  color: #475569;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-
-.ykt-position-card.cleared .stock-code {
-  font-size: 10.5px;
-  color: #94a3b8;
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-}
-
-.ykt-position-card.cleared .stock-industry-tag {
-  font-size: 9.5px;
-  padding: 0.5px 5px;
-  background: rgba(255, 255, 255, 0.72);
-  border-color: #dbe2ec;
+.ykt-position-card.active-holding.is-cleared .stock-industry-tag {
+  background: rgba(241, 245, 249, 0.75);
   color: #64748b;
-  max-width: 68px;
-}
-
-.ykt-position-card.cleared .cleared-right {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
-}
-
-.ykt-position-card.cleared .cleared-pnl-label {
-  font-size: 10.5px;
-  color: #94a3b8;
-}
-
-.ykt-position-card.cleared .gain-loss {
-  font-weight: 600;
-  opacity: 0.85;
 }

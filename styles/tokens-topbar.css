@@ -87,6 +87,19 @@
   --ykt-accent-ring: var(--theme-btn-bg);
 }
 
+[data-theme="slate"] {
+  --theme-primary: #334155;
+  --theme-primary-light: #94a3b8;
+  --theme-primary-dark: #1e293b;
+  --theme-bg-start: #f8fafc;
+  --theme-bg-end: #f1f5f9;
+  --theme-border: #cbd5e1;
+  --theme-text: #334155;
+  --theme-text-light: #475569;
+  --theme-btn-bg: rgba(51, 65, 85, 0.1);
+  --theme-btn-hover: rgba(51, 65, 85, 0.16);
+}
+
 [data-theme="blue"] {
   --theme-primary: #1a73e8;
   --theme-primary-light: #93c5fd;
@@ -406,15 +419,16 @@
   flex-shrink: 0;
 }
 
+/* 正常运行态采用克制石板色+主题呼吸点，避免与下方绿色亏损胶囊撞色 */
 .ykt-status-pill.active {
-  color: #047857;
-  background: var(--ykt-live-soft);
-  border-color: var(--ykt-live-border);
+  color: var(--ykt-text-primary);
+  background: var(--ykt-surface-muted);
+  border-color: var(--ykt-border-strong);
 }
 
 .ykt-status-pill.active .ykt-status-dot {
-  background: #10b981;
-  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.18);
+  background: var(--theme-primary);
+  box-shadow: 0 0 0 2px var(--theme-btn-bg);
 }
 
 .ykt-status-pill.standby {
@@ -969,6 +983,11 @@
   border-color: #bbf7d0;
 }
 
+.ykt-trade-alert-banner.is-close {
+  background: linear-gradient(90deg, #f1f5f9 0%, #f8fafc 100%);
+  border-color: #cbd5e1;
+}
+
 .ykt-trade-alert-main {
   appearance: none;
   border: none;
@@ -997,6 +1016,10 @@
   background: #16a34a;
 }
 
+.ykt-trade-alert-banner.is-close .ykt-trade-alert-dot {
+  background: #475569;
+}
+
 .ykt-trade-alert-text {
   display: flex;
   align-items: center;
@@ -1018,7 +1041,11 @@
 }
 
 .ykt-trade-alert-banner.is-sell .ykt-trade-alert-action {
-  background: #16a34a;
+  background: #059669;
+}
+
+.ykt-trade-alert-banner.is-close .ykt-trade-alert-action {
+  background: #475569;
 }
 
 .ykt-trade-alert-body {

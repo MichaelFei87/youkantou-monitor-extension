@@ -86,6 +86,17 @@
   }
 
   function resolvePositionInfo(summary, context, hasSummary) {
+    const u = global.YKT_UI && global.YKT_UI.utils;
+    if (u && typeof u.resolvePortfolioPosition === 'function' && Array.isArray(context?.positions)) {
+      return u.resolvePortfolioPosition(summary, context.positions);
+    }
+
+    const fallbackWeight = Number(context && context.totalWeight);
+    if (Number.isFinite(fallbackWeight) && fallbackWeight > 0) {
+      const pct = Math.min(100, Math.max(0, fallbackWeight));
+      return { pct, display: `${pct.toFixed(1)}%` };
+    }
+
     const rawRatio = summary && summary.positionRatio !== undefined && summary.positionRatio !== null
       ? String(summary.positionRatio).trim()
       : '';
@@ -95,16 +106,8 @@
       parsedRatio = Number(rawRatio.replace('%', '').replace(/^\+/, '').trim());
     }
 
-    if (Number.isFinite(parsedRatio) && parsedRatio > 0) {
+    if (Number.isFinite(parsedRatio) && parsedRatio >= 0) {
       const pct = Math.min(100, Math.max(0, parsedRatio));
-      const cleanRaw = rawRatio.replace(/^\+/, '');
-      const display = cleanRaw.endsWith('%') ? cleanRaw : `${Number(pct.toFixed(1))}%`;
-      return { pct, display };
-    }
-
-    const fallbackWeight = Number(context && context.totalWeight);
-    if (Number.isFinite(fallbackWeight) && fallbackWeight > 0) {
-      const pct = Math.min(100, Math.max(0, fallbackWeight));
       return { pct, display: `${pct.toFixed(1)}%` };
     }
 
@@ -112,7 +115,7 @@
       return { pct: 0, display: rawRatio };
     }
 
-    if (hasSummary && (Number.isFinite(parsedRatio) || Number(summary && summary.totalAsset) > 0)) {
+    if (hasSummary && Number(summary && summary.totalAsset) > 0) {
       return { pct: 0, display: '0.0%' };
     }
 
@@ -251,7 +254,7 @@
             <span class="ykt-kpi-label">总资产</span>
           </div>
           <div class="ykt-kpi-value is-money">${escapeHtml(assetDisplay)}</div>
-          <div class="ykt-kpi-pos-text">仓位 ${escapeHtml(posInfo.display)}</div>
+          <div class="ykt-kpi-pos-text">总仓位 ${escapeHtml(posInfo.display)}</div>
         </div>
       </div>
       <div class="ykt-summary-periods">
@@ -272,8 +275,11 @@
     `;
   }
 
+  const MINI_CHEVRON_SVG =
+    '<svg class="ykt-pill-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5"></path></svg>';
+
   /**
-   * 挂载在锦囊卡片头部的紧凑概览胶囊，默认不占正文高度，Hover/Focus 时展开完整概览浮层
+   * 挂载在锦囊卡片头部的紧凑概览胶囊，默认零占位，Hover/Click 展开完整概览浮层
    */
   function renderOverviewHeaderTrigger(summary, context = {}) {
     const { escapeHtml, parseSignedPercent } = getUtils();
@@ -283,11 +289,10 @@
 
     return (
       `<div class="ykt-overview-trigger-wrap">` +
-        `<button type="button" class="ykt-overview-pill is-${dayParsed.state} ${dayParsed.className}" aria-label="悬停查看账户概览">` +
+        `<button type="button" class="ykt-overview-pill is-${dayParsed.state} ${dayParsed.className}" aria-label="查看账户概览">` +
           `<span class="ykt-overview-pill-label">今日</span>` +
           `<span class="ykt-overview-pill-val">${escapeHtml(dayParsed.display)}</span>` +
-          `<span class="ykt-overview-pill-sep">·</span>` +
-          `<span class="ykt-overview-pill-more">概览</span>` +
+          MINI_CHEVRON_SVG +
         `</button>` +
         `<div class="ykt-overview-popover" role="tooltip">${popoverInner}</div>` +
       `</div>`

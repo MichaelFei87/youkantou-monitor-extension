@@ -16,7 +16,7 @@
   }
 
   const CATEGORY_DEFAULTS = {
-    open: '买入',
+    open: '建仓',
     add: '加仓',
     reduce: '减仓',
     close: '清仓',
@@ -82,9 +82,12 @@
   }
 
   function getActionLabel(trade, category) {
+    if (category === 'open' || category === 'add' || category === 'reduce' || category === 'close') {
+      return CATEGORY_DEFAULTS[category];
+    }
     const rawType = typeof trade?.tradeType === 'string' ? trade.tradeType.trim() : '';
     if (rawType) return rawType;
-    return CATEGORY_DEFAULTS[category] || CATEGORY_DEFAULTS.other;
+    return CATEGORY_DEFAULTS.other;
   }
 
   function sortTradesDesc(list) {
@@ -273,10 +276,6 @@
       ? `${parts.month}/${parts.day} ${shortClock}`
       : shortClock;
 
-    const todayTagHtml = isToday
-      ? '<span class="ykt-trade-today-tag"><span class="today-dot" aria-hidden="true"></span>今日</span>'
-      : '';
-
     const stockName = (trade?.stockName && String(trade.stockName).trim()) || '未知';
     const stockCode = (trade?.stockCode && String(trade.stockCode).trim()) || '';
     const priceDisplay = formatTradePriceDisplay(trade);
@@ -290,10 +289,7 @@
             <span class="ykt-trade-type">${escapeHtml(typeLabel)}</span>
             ${scaleDeltaHtml}
           </span>
-          <span class="ykt-trade-time-wrap">
-            ${todayTagHtml}
-            <span class="ykt-trade-time">${escapeHtml(timeDisplay)}</span>
-          </span>
+          <span class="ykt-trade-time">${escapeHtml(timeDisplay)}</span>
         </div>
         <div class="ykt-trade-row ykt-trade-bottom">
           <span class="ykt-trade-stock">
@@ -323,7 +319,7 @@
   }
 
   /**
-   * 渲染挂载在卡片头部的悬停调仓记录胶囊与统一时间线浮层（今日高亮置顶 + 历史同列展示）
+   * 渲染挂载在卡片头部的悬停调仓记录胶囊与统一时间线浮层（方向语义化色彩 + 今日置顶去重）
    */
   function renderTradesHeaderTrigger(todayTrades = [], recentTrades = [], options = {}) {
     const u = getUtils();
@@ -338,24 +334,57 @@
     const hasToday = todayItems.length > 0;
     const totalCount = allTrades.length;
 
-    let pillClass = 'is-empty';
-    let pillInnerHtml = '<span>暂无调仓</span>';
-    if (hasToday) {
-      pillClass = 'has-today';
-      pillInnerHtml =
-        '<span class="ykt-card-trade-dot" aria-hidden="true"></span>' +
-        `<span>今日${todayItems.length}笔</span>` +
-        '<span class="ykt-trades-pill-sep">·</span>' +
-        '<span class="ykt-trades-pill-more">调仓</span>';
-    } else if (totalCount > 0) {
-      pillClass = 'has-history';
-      pillInnerHtml =
-        '<span>调仓</span>' +
-        '<span class="ykt-trades-pill-sep">·</span>' +
-        `<span class="ykt-trades-pill-more">${totalCount}笔</span>`;
+    let reduceCount = 0;
+    let closeCount = 0;
+    for (const t of todayItems) {
+      const c = resolveTradeCategory(t);
+      if (c === 'reduce') reduceCount += 1;
+      else if (c === 'close') closeCount += 1;
     }
 
-    // 构建浮层头部统计胶囊（按实际操作次数统计）
+    const chevronSvg =
+      '<svg class="ykt-pill-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5"></path></svg>';
+
+    let pillClass = 'is-empty';
+    let pillInnerHtml = '<span>暂无调仓</span>';
+
+    if (hasToday) {
+      const bCount = summary.buyCount;
+      const sCount = summary.sellCount;
+      if (bCount > 0 && sCount > 0) {
+        pillClass = 'has-today is-mixed';
+        pillInnerHtml =
+          `<span class="pill-buy-num">买${bCount}</span>` +
+          '<span class="ykt-trades-pill-sep">·</span>' +
+          `<span class="pill-sell-num">卖${sCount}</span>` +
+          chevronSvg;
+      } else if (bCount > 0) {
+        pillClass = 'has-today is-buy';
+        pillInnerHtml =
+          '<span class="ykt-trade-pill-dot" aria-hidden="true"></span>' +
+          `<span>买入${bCount}笔</span>` +
+          chevronSvg;
+      } else if (closeCount > 0 && reduceCount === 0) {
+        pillClass = 'has-today is-close';
+        pillInnerHtml =
+          '<span class="ykt-trade-pill-dot" aria-hidden="true"></span>' +
+          `<span>清仓${closeCount}笔</span>` +
+          chevronSvg;
+      } else if (sCount > 0) {
+        pillClass = 'has-today is-sell';
+        pillInnerHtml =
+          '<span class="ykt-trade-pill-dot" aria-hidden="true"></span>' +
+          `<span>卖出${sCount}笔</span>` +
+          chevronSvg;
+      } else {
+        pillClass = 'has-today is-neutral';
+        pillInnerHtml = `<span>今日${todayItems.length}笔</span>` + chevronSvg;
+      }
+    } else if (totalCount > 0) {
+      pillClass = 'has-history';
+      pillInnerHtml = `<span>今日无调仓</span>` + chevronSvg;
+    }
+
     const headerPills = [];
     if (summary.buyCount > 0) {
       headerPills.push(`<span class="trades-summary-pill trades-summary-buy">买入 ${summary.buyCount}笔</span>`);
@@ -366,28 +395,31 @@
     if (hasToday && headerPills.length === 0) {
       headerPills.push(`<span class="trades-summary-pill trades-summary-neutral">今日 ${todayItems.length}笔</span>`);
     }
-    if (!hasToday) {
+    if (!hasToday && totalCount > 0) {
       headerPills.push('<span class="ykt-trades-popover-sub">今日无调仓</span>');
     }
 
     let listHtml;
     if (totalCount === 0) {
-      listHtml = '<div class="ykt-trades-empty-inline">暂无调仓记录</div>';
+      listHtml = '<div class="ykt-trades-empty-inline">暂无调仓</div>';
     } else {
+      const todayHeaderHtml = hasToday && historyItems.length > 0
+        ? `<div class="ykt-trades-section-label is-today"><span>今日 (${todayItems.length})</span></div>`
+        : '';
       const todayCardsHtml = todayItems
         .map(t => renderTradeCard(t, { isToday: true, nowMs }))
         .join('');
       const dividerHtml = hasToday && historyItems.length > 0
-        ? `<div class="ykt-trades-history-divider"><span>历史调仓 (${historyItems.length})</span></div>`
+        ? `<div class="ykt-trades-history-divider"><span>历史 (${historyItems.length})</span></div>`
         : '';
       const historyCardsHtml = historyItems
         .map(t => renderTradeCard(t, { isToday: false, nowMs }))
         .join('');
-      listHtml = `<div class="ykt-trades-popover-list">${todayCardsHtml}${dividerHtml}${historyCardsHtml}</div>`;
+      listHtml = `<div class="ykt-trades-popover-list">${todayHeaderHtml}${todayCardsHtml}${dividerHtml}${historyCardsHtml}</div>`;
     }
 
     const totalMetaHtml = totalCount > 0
-      ? `<span class="ykt-trades-popover-total">点击跳转雪球 · 共${totalCount}笔</span>`
+      ? `<span class="ykt-trades-popover-total">共 ${totalCount} 笔</span>`
       : '';
 
     return (
