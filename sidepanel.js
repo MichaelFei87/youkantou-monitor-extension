@@ -9,8 +9,6 @@ const elements = {
   topbarRoot: document.getElementById('topbarRoot'),
   mainScroll: document.getElementById('mainScroll'),
   emptyState: document.getElementById('emptyState'),
-  filterEmptyState: document.getElementById('filterEmptyState'),
-  resetFilterBtn: document.getElementById('resetFilterBtn'),
   jinNangList: document.getElementById('jinNangList'),
 };
 
@@ -25,6 +23,8 @@ const appState = {
   recentTrades: {},
   summaries: {},
   fetchedAtMap: {},
+  unreadTradeAlerts: [],
+  notificationPermission: 'granted',
   serverHealth: null,
   refreshState: {
     isRefreshing: false,
@@ -34,7 +34,6 @@ const appState = {
   },
   collapsedJinNang: new Set(),
   uiState: {
-    filterMode: 'all',
     addDrawerOpen: false,
     currentTabJinNangId: null,
     pendingDeleteId: null,
@@ -70,8 +69,6 @@ async function initSidePanel() {
   elements.topbarRoot = document.getElementById('topbarRoot');
   elements.mainScroll = document.getElementById('mainScroll');
   elements.emptyState = document.getElementById('emptyState');
-  elements.filterEmptyState = document.getElementById('filterEmptyState');
-  elements.resetFilterBtn = document.getElementById('resetFilterBtn');
   elements.jinNangList = document.getElementById('jinNangList');
 
   mountTopbarModule();
@@ -136,14 +133,26 @@ function mountTopbarModule() {
       appState.uiState.addDrawerOpen = Boolean(isOpen);
     },
 
-    onChangeFilter: (mode) => {
-      appState.uiState.filterMode = mode === 'today-active' ? 'today-active' : 'all';
-      syncFilterAndEmptyStates();
-      topbar.updateTopbar(appState);
-    },
-
     onToggleCollapseAll: () => {
       handleToggleCollapseAll();
+    },
+
+    onClickTradeAlert: async (alert) => {
+      if (!alert) return;
+      appState.unreadTradeAlerts = appState.unreadTradeAlerts.filter(
+        a => String(a.id) !== String(alert.id)
+      );
+      topbar.updateTopbar(appState);
+      await sendMessageSafe({ type: 'CLEAR_UNREAD_ALERTS', alertId: alert.id });
+      if (alert.stockCode) {
+        openStockInXueqiu(alert.stockCode);
+      }
+    },
+
+    onDismissTradeAlerts: async () => {
+      appState.unreadTradeAlerts = [];
+      topbar.updateTopbar(appState);
+      await sendMessageSafe({ type: 'CLEAR_UNREAD_ALERTS' });
     },
   });
 
@@ -272,6 +281,10 @@ function loadData(forceFullRender = false) {
           appState.recentTrades = response.recentTrades || {};
           appState.summaries = response.summaries || {};
           appState.fetchedAtMap = response.fetchedAtMap || {};
+          appState.unreadTradeAlerts = Array.isArray(response.unreadTradeAlerts)
+            ? response.unreadTradeAlerts
+            : [];
+          appState.notificationPermission = response.notificationPermission || 'granted';
           appState.serverHealth = response.serverHealth || null;
 
           const activeRefreshId = response.refreshing ? String(response.refreshing) : null;
@@ -459,68 +472,31 @@ function findCardElementById(jnId) {
 }
 
 // ============================================
-// 筛选可见性、空状态与批量展开/折叠
+// 空状态与批量展开/折叠
 // ============================================
-
-function hasTodayTrades(jnId) {
-  const trades = appState.todayTrades?.[String(jnId)];
-  return Array.isArray(trades) && trades.length > 0;
-}
-
-function getVisibleJinNangs() {
-  const list = appState.jinNangList || [];
-  if (appState.uiState.filterMode === 'today-active') {
-    return list.filter(jn => hasTodayTrades(jn.id));
-  }
-  return list;
-}
 
 function syncFilterAndEmptyStates() {
   const list = appState.jinNangList || [];
-  const isTodayFilter = appState.uiState.filterMode === 'today-active';
-
   if (list.length === 0) {
     elements.emptyState?.classList.remove('hidden');
-    elements.filterEmptyState?.classList.add('hidden');
-    elements.jinNangList?.classList.add('hidden');
-    return;
-  }
-
-  elements.emptyState?.classList.add('hidden');
-
-  let visibleCount = 0;
-  if (elements.jinNangList) {
-    const cards = elements.jinNangList.querySelectorAll('.jinnang-section');
-    cards.forEach((card) => {
-      const id = String(card.dataset?.id ?? card.getAttribute('data-id') ?? '');
-      const shouldShow = !isTodayFilter || hasTodayTrades(id);
-      card.classList.toggle('hidden', !shouldShow);
-      if (shouldShow) visibleCount += 1;
-    });
-  } else {
-    visibleCount = getVisibleJinNangs().length;
-  }
-
-  if (isTodayFilter && visibleCount === 0) {
-    elements.filterEmptyState?.classList.remove('hidden');
     elements.jinNangList?.classList.add('hidden');
   } else {
-    elements.filterEmptyState?.classList.add('hidden');
+    elements.emptyState?.classList.add('hidden');
     elements.jinNangList?.classList.remove('hidden');
   }
 }
 
 function handleToggleCollapseAll() {
-  const visibleJinNangs = getVisibleJinNangs();
-  if (visibleJinNangs.length === 0) return;
+  const list = appState.jinNangList || [];
+  if (list.length === 0) return;
 
-  const allVisibleCollapsed = visibleJinNangs.every(jn =>
+  const allCollapsed = list.every(jn =>
     appState.collapsedJinNang.has(String(jn.id))
   );
 
-  for (const jn of visibleJinNangs) {
+  for (const jn of list) {
     const jnId = String(jn.id);
-    if (allVisibleCollapsed) {
+    if (allCollapsed) {
       appState.collapsedJinNang.delete(jnId);
     } else {
       appState.collapsedJinNang.add(jnId);
@@ -606,14 +582,32 @@ function handleJinNangListClick(e) {
   });
 }
 
+function playTradeAlertChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const notes = [880, 1174.66]; // A5 -> D6 清脆双音提示
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.11);
+      gain.gain.setValueAtTime(0.0001, now + idx * 0.11);
+      gain.gain.exponentialRampToValueAtTime(0.08, now + idx * 0.11 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.11 + 0.16);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.11);
+      osc.stop(now + idx * 0.11 + 0.18);
+    });
+    setTimeout(() => ctx.close().catch(() => {}), 500);
+  } catch (_) {}
+}
+
 function bindEvents() {
   elements.jinNangList?.addEventListener('click', handleJinNangListClick);
-
-  elements.resetFilterBtn?.addEventListener('click', () => {
-    appState.uiState.filterMode = 'all';
-    syncFilterAndEmptyStates();
-    window.YKT_UI?.topbar?.updateTopbar(appState);
-  });
 
   // 拖拽结束检测：一旦拖拽释放且存在挂起更新，立即无损补齐 DOM 渲染
   const scheduleFlushCheck = () => {
@@ -629,6 +623,19 @@ function bindEvents() {
     if (!message || typeof message !== 'object') return;
     if (message.type === 'DATA_UPDATED') {
       loadData();
+    } else if (message.type === 'NEW_TRADE_ALERTS') {
+      const incoming = Array.isArray(message.alerts) ? message.alerts : [];
+      if (incoming.length > 0) {
+        const byId = new Map();
+        for (const a of [...incoming, ...appState.unreadTradeAlerts]) {
+          if (a && a.id && !byId.has(a.id)) byId.set(a.id, a);
+        }
+        appState.unreadTradeAlerts = [...byId.values()].sort(
+          (a, b) => (b.tradeTime || 0) - (a.tradeTime || 0)
+        );
+        window.YKT_UI?.topbar?.updateTopbar(appState);
+        playTradeAlertChime();
+      }
     } else if (message.type === 'SERVER_HEALTH_UPDATED') {
       appState.serverHealth = message.serverHealth || null;
       window.YKT_UI?.topbar?.updateTopbar(appState);
@@ -893,12 +900,10 @@ async function handleThemeChange(themeId) {
   applyTheme(nextTheme);
   window.YKT_UI?.topbar?.updateTopbar(appState);
 
-  try {
-    await chrome.storage?.local?.set?.({ theme: nextTheme });
-  } catch (_) {}
-
+  // 统一交由 background.js 在全局存储互斥锁内持久化主题并同步标签组颜色
   await sendMessageSafe({
     type: 'UPDATE_TAB_GROUP_COLOR',
+    theme: nextTheme,
     color: getTabGroupColorForTheme(nextTheme),
   });
 }

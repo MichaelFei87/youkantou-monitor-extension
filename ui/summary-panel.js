@@ -178,7 +178,7 @@
     return chips;
   }
 
-  function renderSummarySection(summary, context = {}) {
+  function renderOverviewPopoverInner(summary, context = {}) {
     const { escapeHtml, formatMoney, parseSignedPercent } = getUtils();
     const hasSummary = Boolean(summary && typeof summary === 'object');
     const s = hasSummary ? summary : {};
@@ -200,17 +200,7 @@
     const formattedAsset = formatMoney(s.totalAsset);
     const assetDisplay = formattedAsset === '--' ? '--' : `¥${formattedAsset}`;
     const posInfo = resolvePositionInfo(s, ctx, hasSummary);
-
     const introText = typeof s.intro === 'string' ? s.intro.trim() : '';
-    const introTooltipHtml = introText
-      ? `<span class="ykt-summary-intro-tip" title="${escapeHtml(introText)}" aria-label="锦囊简介">` +
-          `<svg class="ykt-summary-intro-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">` +
-            `<circle cx="8" cy="8" r="6.2" stroke-width="1.35"></circle>` +
-            `<path stroke-linecap="round" stroke-width="1.4" d="M8 7.2v3.6"></path>` +
-            `<circle cx="8" cy="4.9" r="0.75" fill="currentColor" stroke="none"></circle>` +
-          `</svg>` +
-        `</span>`
-      : '';
 
     const validTags = Array.isArray(s.tags)
       ? s.tags
@@ -222,7 +212,7 @@
     const tagsHtml = validTags.length > 0
       ? `<div class="ykt-strategy-tags">` +
           validTags
-            .map(tag => `<span class="ykt-strategy-tag" title="${escapeHtml(tag)}">${escapeHtml(tag)}</span>`)
+            .map(tag => `<span class="ykt-strategy-tag">${escapeHtml(tag)}</span>`)
             .join('') +
         `</div>`
       : '';
@@ -232,66 +222,86 @@
       ? `<div class="ykt-summary-quant-bar">${quantChips.join('')}</div>`
       : '';
 
+    const introLineHtml = introText
+      ? `<div class="ykt-summary-intro-line">${escapeHtml(introText)}</div>`
+      : '';
+
     return `
-      <div class="ykt-block ykt-summary-block">
-        <div class="ykt-summary-header">
-          <div class="ykt-section-title">
-            <span>账户概览</span>
-            ${introTooltipHtml}
+      <div class="ykt-overview-popover-head">
+        <span class="ykt-overview-popover-title">账户概览</span>
+        ${tagsHtml}
+      </div>
+      ${introLineHtml}
+      <div class="ykt-summary-hero-grid">
+        <div class="ykt-kpi-card is-today ${todayCardStateClass}">
+          <div class="ykt-kpi-head">
+            <span class="ykt-kpi-label">今日收益</span>
+            <span class="ykt-kpi-trend-icon" aria-hidden="true">${renderTrendSvg(dayParsed.state)}</span>
           </div>
-          ${tagsHtml}
+          <div class="ykt-kpi-value ${dayParsed.className}">${escapeHtml(dayParsed.display)}</div>
         </div>
-        <div class="ykt-summary-dashboard">
-          <div class="ykt-summary-hero-grid">
-            <div class="ykt-kpi-card is-today ${todayCardStateClass}">
-              <div class="ykt-kpi-head">
-                <span class="ykt-kpi-label">今日收益</span>
-                <span class="ykt-kpi-trend-icon" aria-hidden="true">${renderTrendSvg(dayParsed.state)}</span>
-              </div>
-              <div class="ykt-kpi-value ${dayParsed.className}" title="${escapeHtml(dayParsed.display)}">${escapeHtml(dayParsed.display)}</div>
-            </div>
-            <div class="ykt-kpi-card">
-              <div class="ykt-kpi-head">
-                <span class="ykt-kpi-label">累计收益</span>
-              </div>
-              <div class="ykt-kpi-value ${totalParsed.className}" title="${escapeHtml(totalParsed.display)}">${escapeHtml(totalParsed.display)}</div>
-            </div>
-            <div class="ykt-kpi-card is-asset">
-              <div class="ykt-kpi-head">
-                <span class="ykt-kpi-label">总资产</span>
-              </div>
-              <div class="ykt-kpi-value is-money" title="${escapeHtml(assetDisplay)}">${escapeHtml(assetDisplay)}</div>
-              <div class="ykt-kpi-pos">
-                <div class="ykt-kpi-pos-row">
-                  <span class="ykt-kpi-pos-text">仓位 ${escapeHtml(posInfo.display)}</span>
-                </div>
-                <div class="ykt-kpi-pos-bar" aria-hidden="true">
-                  <div class="ykt-kpi-pos-fill" style="width: ${posInfo.pct.toFixed(1)}%"></div>
-                </div>
-              </div>
-            </div>
+        <div class="ykt-kpi-card">
+          <div class="ykt-kpi-head">
+            <span class="ykt-kpi-label">累计收益</span>
           </div>
-          <div class="ykt-summary-periods">
-            <div class="ykt-period-item">
-              <span class="ykt-period-label">近一周</span>
-              <span class="ykt-period-value ${weekParsed.className}">${escapeHtml(weekParsed.display)}</span>
-            </div>
-            <div class="ykt-period-item">
-              <span class="ykt-period-label">近一月</span>
-              <span class="ykt-period-value ${monthParsed.className}">${escapeHtml(monthParsed.display)}</span>
-            </div>
-            <div class="ykt-period-item">
-              <span class="ykt-period-label">近一年</span>
-              <span class="ykt-period-value ${yearParsed.className}">${escapeHtml(yearParsed.display)}</span>
-            </div>
+          <div class="ykt-kpi-value ${totalParsed.className}">${escapeHtml(totalParsed.display)}</div>
+        </div>
+        <div class="ykt-kpi-card is-asset">
+          <div class="ykt-kpi-head">
+            <span class="ykt-kpi-label">总资产</span>
           </div>
-          ${quantBarHtml}
+          <div class="ykt-kpi-value is-money">${escapeHtml(assetDisplay)}</div>
+          <div class="ykt-kpi-pos-text">仓位 ${escapeHtml(posInfo.display)}</div>
         </div>
       </div>
+      <div class="ykt-summary-periods">
+        <div class="ykt-period-item">
+          <span class="ykt-period-label">近一周</span>
+          <span class="ykt-period-value ${weekParsed.className}">${escapeHtml(weekParsed.display)}</span>
+        </div>
+        <div class="ykt-period-item">
+          <span class="ykt-period-label">近一月</span>
+          <span class="ykt-period-value ${monthParsed.className}">${escapeHtml(monthParsed.display)}</span>
+        </div>
+        <div class="ykt-period-item">
+          <span class="ykt-period-label">近一年</span>
+          <span class="ykt-period-value ${yearParsed.className}">${escapeHtml(yearParsed.display)}</span>
+        </div>
+      </div>
+      ${quantBarHtml}
     `;
+  }
+
+  /**
+   * 挂载在锦囊卡片头部的紧凑概览胶囊，默认不占正文高度，Hover/Focus 时展开完整概览浮层
+   */
+  function renderOverviewHeaderTrigger(summary, context = {}) {
+    const { escapeHtml, parseSignedPercent } = getUtils();
+    const s = summary && typeof summary === 'object' ? summary : {};
+    const dayParsed = parseSignedPercent(s.dayYield);
+    const popoverInner = renderOverviewPopoverInner(summary, context);
+
+    return (
+      `<div class="ykt-overview-trigger-wrap">` +
+        `<button type="button" class="ykt-overview-pill is-${dayParsed.state} ${dayParsed.className}" aria-label="悬停查看账户概览">` +
+          `<span class="ykt-overview-pill-label">今日</span>` +
+          `<span class="ykt-overview-pill-val">${escapeHtml(dayParsed.display)}</span>` +
+          `<span class="ykt-overview-pill-sep">·</span>` +
+          `<span class="ykt-overview-pill-more">概览</span>` +
+        `</button>` +
+        `<div class="ykt-overview-popover" role="tooltip">${popoverInner}</div>` +
+      `</div>`
+    );
+  }
+
+  // 默认不在卡片正文中常驻渲染大块账户概览（已收敛至卡片头部悬停浮层）
+  function renderSummarySection() {
+    return '';
   }
 
   YKT_UI.summaryPanel = {
     renderSummarySection,
+    renderOverviewHeaderTrigger,
+    renderOverviewPopoverInner,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

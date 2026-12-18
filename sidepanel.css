@@ -64,87 +64,6 @@
 }
 
 /* ============================================
-   筛选无结果居中状态 (#filterEmptyState)
-   ============================================ */
-
-.ykt-filter-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  padding: 40px 20px;
-  margin: 8px 2px;
-  background: var(--ykt-surface, #ffffff);
-  border: 1px dashed var(--ykt-border-strong, #cbd5e1);
-  border-radius: var(--ykt-radius-xl, 14px);
-  animation: fadeIn 0.2s var(--ykt-ease, ease-out);
-}
-
-.ykt-filter-empty.hidden {
-  display: none;
-}
-
-.ykt-filter-empty-icon {
-  width: 42px;
-  height: 42px;
-  border-radius: var(--ykt-radius-lg, 12px);
-  background: var(--ykt-surface-muted, #f1f5f9);
-  border: 1px solid var(--ykt-border, #e2e8f0);
-  color: var(--ykt-text-tertiary, #64748b);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: 10px;
-  box-shadow: var(--ykt-shadow-xs, 0 1px 2px rgba(15, 23, 42, 0.04));
-}
-
-.ykt-filter-empty-icon svg {
-  width: 20px;
-  height: 20px;
-}
-
-.ykt-filter-empty-text {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--ykt-text-secondary, #475569);
-  margin: 0 0 12px;
-}
-
-.ykt-filter-reset-btn {
-  height: 30px;
-  padding: 0 14px;
-  border-radius: var(--ykt-radius-pill, 9999px);
-  border: 1px solid var(--ykt-border-strong, #cbd5e1);
-  background: var(--ykt-surface-subtle, #f8fafc);
-  color: var(--ykt-text-primary, #0f172a);
-  font-size: 12px;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
-}
-
-.ykt-filter-reset-btn:hover {
-  background: var(--theme-bg-start, #f0f6ff);
-  border-color: var(--theme-border, #bfdbfe);
-  color: var(--theme-primary, #1a73e8);
-}
-
-.ykt-filter-reset-btn:active {
-  transform: scale(0.97);
-}
-
-.ykt-filter-reset-btn:focus-visible {
-  outline: none;
-  border-color: var(--theme-primary, #1a73e8);
-  box-shadow: 0 0 0 2px var(--theme-btn-bg, rgba(26, 115, 232, 0.12));
-}
-
-/* ============================================
    单卡片后台刷新流光反馈（不覆盖拖拽态样式）
    ============================================ */
 
@@ -157,6 +76,7 @@
   content: "";
   position: absolute;
   inset: 0;
+  border-radius: inherit;
   background: linear-gradient(
     90deg,
     transparent 0%,

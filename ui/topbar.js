@@ -356,6 +356,17 @@
             ${pollOptionsHtml}
           </select>
 
+          <button
+            type="button"
+            id="toggleCollapseAllBtn"
+            class="ykt-top-icon-btn hidden"
+            data-collapsed-all="false"
+            title="全部折叠"
+            aria-label="全部折叠"
+          >
+            <span id="toggleCollapseAllIcon" style="display:inline-flex;align-items:center;">${ICONS.collapseAll}</span>
+          </button>
+
           <div class="ykt-theme-picker-wrap" id="themePickerWrap">
             <button
               type="button"
@@ -431,31 +442,14 @@
         </div>
       </div>
 
-      <div id="globalActionBar" class="ykt-global-toolbar hidden">
-        <div class="ykt-filter-pills" role="group" aria-label="锦囊列表筛选">
-          <button type="button" class="ykt-filter-pill active" data-filter="all" aria-pressed="true">
-            <span>全部</span>
-            <span id="filterAllCount" class="ykt-filter-count tabular-nums">0</span>
-          </button>
-          <button type="button" class="ykt-filter-pill" data-filter="today-active" aria-pressed="false">
-            <span id="filterTodayDot" class="ykt-filter-hot-dot hidden" aria-hidden="true"></span>
-            <span>今日调仓</span>
-            <span id="filterTodayCount" class="ykt-filter-count tabular-nums">0</span>
-          </button>
-        </div>
-
-        <div class="ykt-batch-actions">
-          <button
-            type="button"
-            id="toggleCollapseAllBtn"
-            class="ykt-batch-btn"
-            data-collapsed-all="false"
-            title="折叠全部可见锦囊"
-          >
-            <span id="toggleCollapseAllIcon" style="display:inline-flex;align-items:center;">${ICONS.collapseAll}</span>
-            <span id="toggleCollapseAllText">全部折叠</span>
-          </button>
-        </div>
+      <div id="tradeAlertBanner" class="ykt-trade-alert-banner hidden" role="status" aria-live="polite">
+        <button type="button" id="tradeAlertMainBtn" class="ykt-trade-alert-main" title="点击跳转查看该股票">
+          <span class="ykt-trade-alert-dot" aria-hidden="true"></span>
+          <span id="tradeAlertText" class="ykt-trade-alert-text"></span>
+        </button>
+        <button type="button" id="dismissTradeAlertBtn" class="ykt-trade-alert-close" title="标记已读并关闭" aria-label="关闭提醒">
+          ${ICONS.close}
+        </button>
       </div>
     `;
 
@@ -480,15 +474,12 @@
       errorMessage: targetHeader.querySelector('#errorMessage'),
       errorMessageText: targetHeader.querySelector('#errorMessageText'),
       dismissErrorBtn: targetHeader.querySelector('#dismissErrorBtn'),
-      globalActionBar: targetHeader.querySelector('#globalActionBar'),
-      filterAllBtn: targetHeader.querySelector('[data-filter="all"]'),
-      filterTodayBtn: targetHeader.querySelector('[data-filter="today-active"]'),
-      filterAllCount: targetHeader.querySelector('#filterAllCount'),
-      filterTodayCount: targetHeader.querySelector('#filterTodayCount'),
-      filterTodayDot: targetHeader.querySelector('#filterTodayDot'),
       toggleCollapseAllBtn: targetHeader.querySelector('#toggleCollapseAllBtn'),
       toggleCollapseAllIcon: targetHeader.querySelector('#toggleCollapseAllIcon'),
-      toggleCollapseAllText: targetHeader.querySelector('#toggleCollapseAllText'),
+      tradeAlertBanner: targetHeader.querySelector('#tradeAlertBanner'),
+      tradeAlertMainBtn: targetHeader.querySelector('#tradeAlertMainBtn'),
+      tradeAlertText: targetHeader.querySelector('#tradeAlertText'),
+      dismissTradeAlertBtn: targetHeader.querySelector('#dismissTradeAlertBtn'),
     };
 
     // 1. 监控总开关
@@ -611,25 +602,26 @@
       handleQuickAddTab();
     });
 
-    // 8. 筛选胶囊切换
-    const handleFilterClick = (mode) => {
-      if (!mode) return;
-      const isToday = mode === 'today-active';
-      els.filterAllBtn?.classList.toggle('active', !isToday);
-      els.filterAllBtn?.setAttribute('aria-pressed', !isToday ? 'true' : 'false');
-      els.filterTodayBtn?.classList.toggle('active', isToday);
-      els.filterTodayBtn?.setAttribute('aria-pressed', isToday ? 'true' : 'false');
-      activeCallbacks.onChangeFilter?.(mode);
-    };
-
-    els.filterAllBtn?.addEventListener('click', () => handleFilterClick('all'));
-    els.filterTodayBtn?.addEventListener('click', () => handleFilterClick('today-active'));
-
-    // 9. 一键全部展开 / 全部折叠
+    // 8. 一键全部展开 / 全部折叠
     els.toggleCollapseAllBtn?.addEventListener('click', () => {
       if (els.toggleCollapseAllBtn.disabled) return;
       const allCollapsed = els.toggleCollapseAllBtn.dataset.collapsedAll === 'true';
       activeCallbacks.onToggleCollapseAll?.({ allCollapsed });
+    });
+
+    // 9. 应用内实时调仓提醒横幅（点击查看个股 / 关闭消警）
+    els.tradeAlertMainBtn?.addEventListener('click', () => {
+      const latestAlert = Array.isArray(lastAppState?.unreadTradeAlerts)
+        ? lastAppState.unreadTradeAlerts[0]
+        : null;
+      if (latestAlert) {
+        activeCallbacks.onClickTradeAlert?.(latestAlert);
+      }
+    });
+
+    els.dismissTradeAlertBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      activeCallbacks.onDismissTradeAlerts?.();
     });
 
     if (lastAppState) {
@@ -794,77 +786,56 @@
 
     applyDrawerVisibility(shouldDrawerBeOpen, { focusInput: false });
 
-    // 7. 全局批量工具栏 (#globalActionBar)：筛选分段胶囊 + 一键全部展开/折叠
-    if (els.globalActionBar) {
+    // 7. 顶栏内嵌一键全部展开/折叠按钮状态同步
+    if (els.toggleCollapseAllBtn) {
       if (totalCount === 0) {
-        els.globalActionBar.classList.add('hidden');
+        els.toggleCollapseAllBtn.classList.add('hidden');
       } else {
-        els.globalActionBar.classList.remove('hidden');
-
-        const activeTodayCount = jinNangList.reduce(
-          (acc, jn) => acc + (hasTradesTodayForId(appState, getJinNangId(jn)) ? 1 : 0),
-          0
-        );
-        const filterMode =
-          appState?.uiState?.filterMode === 'today-active' ||
-          appState?.filterMode === 'today-active'
-            ? 'today-active'
-            : 'all';
-
-        if (els.filterAllCount) {
-          els.filterAllCount.textContent = String(totalCount);
-        }
-        if (els.filterTodayCount) {
-          els.filterTodayCount.textContent = String(activeTodayCount);
-        }
-        if (els.filterTodayDot) {
-          els.filterTodayDot.classList.toggle('hidden', activeTodayCount === 0);
-        }
-        if (els.filterTodayBtn) {
-          els.filterTodayBtn.classList.toggle('has-today-trades', activeTodayCount > 0);
-          els.filterTodayBtn.classList.toggle('active', filterMode === 'today-active');
-          els.filterTodayBtn.setAttribute(
-            'aria-pressed',
-            filterMode === 'today-active' ? 'true' : 'false'
-          );
-        }
-        if (els.filterAllBtn) {
-          els.filterAllBtn.classList.toggle('active', filterMode === 'all');
-          els.filterAllBtn.setAttribute('aria-pressed', filterMode === 'all' ? 'true' : 'false');
-        }
-
-        // 计算当前筛选视图下的可见锦囊折叠状态
-        const visibleJinNangs =
-          filterMode === 'today-active'
-            ? jinNangList.filter((jn) => hasTradesTodayForId(appState, getJinNangId(jn)))
-            : jinNangList;
-
+        els.toggleCollapseAllBtn.classList.remove('hidden');
         const collapsedSource =
           appState?.collapsedJinNang ?? appState?.collapsedJinNangIds ?? null;
-        const allVisibleCollapsed =
-          visibleJinNangs.length > 0 &&
-          visibleJinNangs.every((jn) => isIdCollapsed(collapsedSource, getJinNangId(jn)));
+        const allCollapsed =
+          totalCount > 0 &&
+          jinNangList.every((jn) => isIdCollapsed(collapsedSource, getJinNangId(jn)));
 
-        if (els.toggleCollapseAllBtn) {
-          els.toggleCollapseAllBtn.disabled = visibleJinNangs.length === 0;
-          const prevAttr = els.toggleCollapseAllBtn.getAttribute('data-collapsed-all');
-          const nextAttr = allVisibleCollapsed ? 'true' : 'false';
-
-          if (prevAttr !== nextAttr || !els.toggleCollapseAllIcon?.innerHTML) {
-            els.toggleCollapseAllBtn.setAttribute('data-collapsed-all', nextAttr);
-            if (els.toggleCollapseAllIcon) {
-              els.toggleCollapseAllIcon.innerHTML = allVisibleCollapsed
-                ? ICONS.expandAll
-                : ICONS.collapseAll;
-            }
-            if (els.toggleCollapseAllText) {
-              els.toggleCollapseAllText.textContent = allVisibleCollapsed ? '全部展开' : '全部折叠';
-            }
+        const prevAttr = els.toggleCollapseAllBtn.getAttribute('data-collapsed-all');
+        const nextAttr = allCollapsed ? 'true' : 'false';
+        if (prevAttr !== nextAttr || !els.toggleCollapseAllIcon?.innerHTML) {
+          els.toggleCollapseAllBtn.setAttribute('data-collapsed-all', nextAttr);
+          if (els.toggleCollapseAllIcon) {
+            els.toggleCollapseAllIcon.innerHTML = allCollapsed
+              ? ICONS.expandAll
+              : ICONS.collapseAll;
           }
-          els.toggleCollapseAllBtn.title = allVisibleCollapsed
-            ? '展开当前列表全部锦囊'
-            : '折叠当前列表全部锦囊';
         }
+        const labelText = allCollapsed ? '全部展开' : '全部折叠';
+        els.toggleCollapseAllBtn.title = labelText;
+        els.toggleCollapseAllBtn.setAttribute('aria-label', labelText);
+      }
+    }
+
+    // 8. 面板内实时新调仓提醒横幅（即使操作系统通知未开启也能 100% 醒目触达）
+    if (els.tradeAlertBanner && els.tradeAlertText) {
+      const alerts = Array.isArray(appState?.unreadTradeAlerts) ? appState.unreadTradeAlerts : [];
+      if (alerts.length === 0) {
+        els.tradeAlertBanner.classList.add('hidden');
+        els.tradeAlertText.innerHTML = '';
+      } else {
+        const latest = alerts[0];
+        const isSell = latest.tradeCategory === 'reduce' || latest.tradeCategory === 'close';
+        els.tradeAlertBanner.classList.toggle('is-sell', isSell);
+        els.tradeAlertBanner.classList.toggle('is-buy', !isSell);
+
+        const clock = utils.formatShortTime ? utils.formatShortTime(latest.tradeTime) : '';
+        const moreBadge = alerts.length > 1
+          ? `<span class="ykt-trade-alert-more">+${alerts.length - 1}笔</span>`
+          : '';
+        els.tradeAlertText.innerHTML =
+          `<span class="ykt-trade-alert-action">${utils.escapeHtml(latest.tradeType || '调仓')}</span>` +
+          `<span class="ykt-trade-alert-body">${utils.escapeHtml(latest.stockName || '未知')} ¥${utils.escapeHtml(latest.price || '--')}</span>` +
+          `<span class="ykt-trade-alert-meta">${clock ? utils.escapeHtml(clock) + ' · ' : ''}${utils.escapeHtml(latest.jinNangName || '')}</span>` +
+          moreBadge;
+        els.tradeAlertBanner.classList.remove('hidden');
       }
     }
   }

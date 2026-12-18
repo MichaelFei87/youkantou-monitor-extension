@@ -92,7 +92,11 @@
     return list
       .filter(Boolean)
       .slice()
-      .sort((a, b) => (Number(b.tradeTime) || 0) - (Number(a.tradeTime) || 0));
+      .sort((a, b) => {
+        const dt = (Number(b.tradeTime) || 0) - (Number(a.tradeTime) || 0);
+        if (dt !== 0) return dt;
+        return (Number(a.seqIdx) || 0) - (Number(b.seqIdx) || 0);
+      });
   }
 
   function formatLatestMonthDay(recentTrades) {
@@ -140,29 +144,25 @@
       };
     }
 
-    const buyStocks = new Set();
-    const sellStocks = new Set();
+    // 严格按实际调仓操作次数（笔数）统计，而非按股票去重
+    let buyOpsCount = 0;
+    let sellOpsCount = 0;
 
     for (const t of validToday) {
-      const shortCode = u?.normalizeShortStockCode
-        ? u.normalizeShortStockCode(t.stockCode || t.stockId)
-        : String(t.stockCode || t.stockId || '');
-      const key = shortCode || t.stockName || t.id;
       const cat = resolveTradeCategory(t);
-
       if (cat === 'open' || cat === 'add') {
-        buyStocks.add(key);
+        buyOpsCount += 1;
       } else if (cat === 'reduce' || cat === 'close') {
-        sellStocks.add(key);
+        sellOpsCount += 1;
       }
     }
 
     const pills = [];
-    if (buyStocks.size > 0) {
-      pills.push(`<span class="trades-summary-pill trades-summary-buy">${buyStocks.size}只买入</span>`);
+    if (buyOpsCount > 0) {
+      pills.push(`<span class="trades-summary-pill trades-summary-buy">买入 ${buyOpsCount}笔</span>`);
     }
-    if (sellStocks.size > 0) {
-      pills.push(`<span class="trades-summary-pill trades-summary-sell">${sellStocks.size}只卖出</span>`);
+    if (sellOpsCount > 0) {
+      pills.push(`<span class="trades-summary-pill trades-summary-sell">卖出 ${sellOpsCount}笔</span>`);
     }
     if (pills.length === 0) {
       pills.push(`<span class="trades-summary-pill trades-summary-neutral">${validToday.length}笔调仓</span>`);
@@ -193,8 +193,8 @@
 
     return {
       hasTrades: true,
-      buyCount: buyStocks.size,
-      sellCount: sellStocks.size,
+      buyCount: buyOpsCount,
+      sellCount: sellOpsCount,
       totalCount: validToday.length,
       recentCount: validRecent.length,
       latestTrade: latest,
@@ -245,13 +245,18 @@
   }
 
   /**
-   * 渲染单张四态交易信号卡片
+   * 渲染单张四态交易信号卡片（区分今日高亮态 vs 历史弱化态）
    */
-  function renderTradeCard(trade, options = false) {
+  function renderTradeCard(trade, options = {}) {
     const u = getUtils();
-    const isRecent = typeof options === 'boolean' ? options : Boolean(options?.isRecent);
     const nowMs = typeof options === 'object' && options?.nowMs ? options.nowMs : Date.now();
     const todayStart = u?.getBeijingTodayStart ? u.getBeijingTodayStart(nowMs) : 0;
+
+    const ts = Number(trade?.tradeTime);
+    const isToday =
+      typeof options === 'object' && typeof options?.isToday === 'boolean'
+        ? options.isToday
+        : (Number.isFinite(ts) && todayStart > 0 && ts >= todayStart);
 
     const category = resolveTradeCategory(trade);
     const typeLabel = getActionLabel(trade, category);
@@ -262,14 +267,13 @@
       ? `<span class="ykt-trade-industry" title="${escapeHtml(industryText)}">${escapeHtml(industryText)}</span>`
       : '';
 
-    const ts = Number(trade?.tradeTime);
     const shortClock = u?.formatShortTime ? u.formatShortTime(ts) : '--:--';
     const parts = u?.getBeijingParts ? u.getBeijingParts(ts) : null;
-    const timeDisplay = isRecent && parts
+    const timeDisplay = !isToday && parts
       ? `${parts.month}/${parts.day} ${shortClock}`
       : shortClock;
-    const isTodayInRecent = isRecent && Number.isFinite(ts) && todayStart > 0 && ts >= todayStart;
-    const todayTagHtml = isTodayInRecent
+
+    const todayTagHtml = isToday
       ? '<span class="ykt-trade-today-tag"><span class="today-dot" aria-hidden="true"></span>今日</span>'
       : '';
 
@@ -277,14 +281,14 @@
     const stockCode = (trade?.stockCode && String(trade.stockCode).trim()) || '';
     const priceDisplay = formatTradePriceDisplay(trade);
     const plBadgeHtml = renderRealizedPnlBadge(trade, category);
+    const recencyClass = isToday ? 'is-today-highlight' : 'is-history';
 
     return `
-      <div class="ykt-trade-card is-${escapeHtml(category)}" data-category="${escapeHtml(category)}" data-stock="${escapeHtml(stockCode)}">
+      <div class="ykt-trade-card is-${escapeHtml(category)} ${recencyClass}" data-category="${escapeHtml(category)}" data-stock="${escapeHtml(stockCode)}">
         <div class="ykt-trade-row">
           <span class="ykt-trade-left">
             <span class="ykt-trade-type">${escapeHtml(typeLabel)}</span>
             ${scaleDeltaHtml}
-            ${industryHtml}
           </span>
           <span class="ykt-trade-time-wrap">
             ${todayTagHtml}
@@ -295,6 +299,7 @@
           <span class="ykt-trade-stock">
             <span class="ykt-trade-stock-name" title="${escapeHtml(stockName)}">${escapeHtml(stockName)}</span>
             ${stockCode ? `<span class="ykt-trade-stock-code">${escapeHtml(stockCode)}</span>` : ''}
+            ${industryHtml}
           </span>
           <span class="ykt-trade-price-group">
             <span class="ykt-trade-price">¥${escapeHtml(priceDisplay)}</span>
@@ -305,199 +310,119 @@
     `;
   }
 
-  function getTradeViewModeMap(appState, createIfMissing = false) {
-    if (!appState || typeof appState !== 'object') return {};
-    if (appState.uiState && typeof appState.uiState === 'object') {
-      if (!appState.uiState.tradeViewMode && createIfMissing) {
-        appState.uiState.tradeViewMode = {};
+  function mergeUnifiedTrades(todayTrades = [], recentTrades = []) {
+    const byKey = new Map();
+    for (const t of [...(todayTrades || []), ...(recentTrades || [])]) {
+      if (!t) continue;
+      const key = t.id || `${t.stockCode || t.stockId || ''}-${t.tradeTime || ''}-${t.tradeType || ''}`;
+      if (!byKey.has(key)) {
+        byKey.set(key, t);
       }
-      return appState.uiState.tradeViewMode || {};
     }
-    if (appState.tradeViewMode && typeof appState.tradeViewMode === 'object') {
-      return appState.tradeViewMode;
-    }
-    if (createIfMissing) {
-      appState.uiState = { tradeViewMode: {} };
-      return appState.uiState.tradeViewMode;
-    }
-    return {};
+    return sortTradesDesc([...byKey.values()]);
   }
 
-  function getTodayTradesFromState(appState, jnKey) {
-    const map = appState?.todayTrades || appState?.currentData?.todayTrades || {};
-    const list = map[jnKey];
-    return Array.isArray(list) ? list : [];
-  }
+  /**
+   * 渲染挂载在卡片头部的悬停调仓记录胶囊与统一时间线浮层（今日高亮置顶 + 历史同列展示）
+   */
+  function renderTradesHeaderTrigger(todayTrades = [], recentTrades = [], options = {}) {
+    const u = getUtils();
+    const nowMs = typeof options?.nowMs === 'number' ? options.nowMs : Date.now();
+    const todayStart = u?.getBeijingTodayStart ? u.getBeijingTodayStart(nowMs) : 0;
 
-  function getRecentTradesFromState(appState, jnKey) {
-    const map = appState?.recentTrades || appState?.currentData?.recentTrades || {};
-    const list = map[jnKey];
-    return Array.isArray(list) ? list : [];
-  }
+    const allTrades = mergeUnifiedTrades(todayTrades, recentTrades);
+    const todayItems = allTrades.filter(t => (Number(t.tradeTime) || 0) >= todayStart);
+    const historyItems = allTrades.filter(t => (Number(t.tradeTime) || 0) < todayStart);
 
-  function renderEmptyTradesState(viewMode, recentCount, safeId) {
-    const text = viewMode === 'today' ? '今日无调仓记录' : '暂无调仓记录';
-    const switchBtnHtml = viewMode === 'today' && recentCount > 0
-      ? `<button type="button" class="ykt-trades-empty-switch" data-action="switch-recent" data-jinnang="${safeId}">查看最近 ${recentCount} 笔</button>`
+    const summary = summarizeTodayTrades(todayItems, allTrades);
+    const hasToday = todayItems.length > 0;
+    const totalCount = allTrades.length;
+
+    let pillClass = 'is-empty';
+    let pillInnerHtml = '<span>暂无调仓</span>';
+    if (hasToday) {
+      pillClass = 'has-today';
+      pillInnerHtml =
+        '<span class="ykt-card-trade-dot" aria-hidden="true"></span>' +
+        `<span>今日${todayItems.length}笔</span>` +
+        '<span class="ykt-trades-pill-sep">·</span>' +
+        '<span class="ykt-trades-pill-more">调仓</span>';
+    } else if (totalCount > 0) {
+      pillClass = 'has-history';
+      pillInnerHtml =
+        '<span>调仓</span>' +
+        '<span class="ykt-trades-pill-sep">·</span>' +
+        `<span class="ykt-trades-pill-more">${totalCount}笔</span>`;
+    }
+
+    // 构建浮层头部统计胶囊（按实际操作次数统计）
+    const headerPills = [];
+    if (summary.buyCount > 0) {
+      headerPills.push(`<span class="trades-summary-pill trades-summary-buy">买入 ${summary.buyCount}笔</span>`);
+    }
+    if (summary.sellCount > 0) {
+      headerPills.push(`<span class="trades-summary-pill trades-summary-sell">卖出 ${summary.sellCount}笔</span>`);
+    }
+    if (hasToday && headerPills.length === 0) {
+      headerPills.push(`<span class="trades-summary-pill trades-summary-neutral">今日 ${todayItems.length}笔</span>`);
+    }
+    if (!hasToday) {
+      headerPills.push('<span class="ykt-trades-popover-sub">今日无调仓</span>');
+    }
+
+    let listHtml;
+    if (totalCount === 0) {
+      listHtml = '<div class="ykt-trades-empty-inline">暂无调仓记录</div>';
+    } else {
+      const todayCardsHtml = todayItems
+        .map(t => renderTradeCard(t, { isToday: true, nowMs }))
+        .join('');
+      const dividerHtml = hasToday && historyItems.length > 0
+        ? `<div class="ykt-trades-history-divider"><span>历史调仓 (${historyItems.length})</span></div>`
+        : '';
+      const historyCardsHtml = historyItems
+        .map(t => renderTradeCard(t, { isToday: false, nowMs }))
+        .join('');
+      listHtml = `<div class="ykt-trades-popover-list">${todayCardsHtml}${dividerHtml}${historyCardsHtml}</div>`;
+    }
+
+    const totalMetaHtml = totalCount > 0
+      ? `<span class="ykt-trades-popover-total">点击跳转雪球 · 共${totalCount}笔</span>`
       : '';
 
-    return `
-      <div class="ykt-trades-empty ykt-empty-state">
-        <span class="ykt-trades-empty-main">
-          <svg class="ykt-trades-empty-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 8v4l2.5 2.5M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-          </svg>
-          <span>${escapeHtml(text)}</span>
-        </span>
-        ${switchBtnHtml}
-      </div>
-    `;
+    return (
+      `<div class="ykt-trades-trigger-wrap">` +
+        `<button type="button" class="ykt-trades-pill ${pillClass}" aria-label="悬停查看调仓记录">` +
+          pillInnerHtml +
+        `</button>` +
+        `<div class="ykt-trades-popover" role="tooltip">` +
+          `<div class="ykt-trades-popover-head">` +
+            `<div class="ykt-trades-popover-head-left">` +
+              `<span class="ykt-trades-popover-title">调仓记录</span>` +
+              `${headerPills.join('')}` +
+            `</div>` +
+            `${totalMetaHtml}` +
+          `</div>` +
+          `${listHtml}` +
+        `</div>` +
+      `</div>`
+    );
+  }
+
+  // 默认不在卡片正文中重复渲染交易记录（已收敛至卡片头部悬停时间线浮层）
+  function renderTradesSection() {
+    return '';
   }
 
   /**
-   * 渲染完整“交易记录”区块（默认折叠为智能摘要条，点击展开今日/最近信号时间线）
+   * 交易记录浮层点击事件处理（点击任意交易卡片直达雪球对应股票）
    */
-  function renderTradesSection(trades, jinNangId, appState) {
-    const jnKey = String(jinNangId ?? '');
-    const safeId = escapeHtml(jnKey);
-    const todayTrades = Array.isArray(trades) ? trades.filter(Boolean) : getTodayTradesFromState(appState, jnKey).filter(Boolean);
-    const recentTrades = getRecentTradesFromState(appState, jnKey).filter(Boolean);
-    const modeMap = getTradeViewModeMap(appState, false);
-    const viewMode = modeMap[jnKey] || null;
-    const nowMs = typeof appState?.nowMs === 'number' ? appState.nowMs : Date.now();
-
-    const todayCount = todayTrades.length;
-    const recentCount = recentTrades.length;
-    const todayActive = viewMode === 'today' ? 'active' : '';
-    const recentActive = viewMode === 'recent' ? 'active' : '';
-
-    const todayBadge = todayCount > 0 ? `<span class="tab-count is-hot">${todayCount}</span>` : '';
-    const recentBadge = recentCount > 0 ? `<span class="tab-count">${recentCount}</span>` : '';
-
-    let bodyHtml;
-    if (!viewMode) {
-      const summary = summarizeTodayTrades(todayTrades, recentTrades);
-      bodyHtml = `
-        <div class="ykt-trades-summary ${summary.hasTrades ? 'has-trades' : 'is-empty'}" data-jinnang="${safeId}" title="${escapeHtml(summary.title)}">
-          <div class="ykt-trades-summary-content">${summary.html}</div>
-          <svg class="ykt-trades-summary-chevron" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-          </svg>
-        </div>
-      `;
-    } else {
-      const displayTrades = sortTradesDesc(viewMode === 'today' ? todayTrades : recentTrades);
-      bodyHtml = displayTrades.length === 0
-        ? renderEmptyTradesState(viewMode, recentCount, safeId)
-        : `<div class="ykt-trades-list">
-            ${displayTrades.map(trade => renderTradeCard(trade, { isRecent: viewMode === 'recent', nowMs })).join('')}
-          </div>`;
-    }
-
-    return `
-      <div class="ykt-trades-section" data-jinnang="${safeId}">
-        <div class="ykt-trades-header">
-          <div class="ykt-section-title">交易记录</div>
-          <div class="ykt-trades-tabs" data-jinnang="${safeId}">
-            <button type="button" class="ykt-tab-btn ${todayActive}" data-mode="today" data-jinnang="${safeId}" aria-expanded="${viewMode === 'today' ? 'true' : 'false'}" title="${viewMode === 'today' ? '点击收起' : '展开今日交易'}"><span class="tab-label">今日</span>${todayBadge}</button>
-            <button type="button" class="ykt-tab-btn ${recentActive}" data-mode="recent" data-jinnang="${safeId}" aria-expanded="${viewMode === 'recent' ? 'true' : 'false'}" title="${viewMode === 'recent' ? '点击收起' : '展开最近交易'}"><span class="tab-label">最近</span>${recentBadge}</button>
-          </div>
-        </div>
-        ${bodyHtml}
-      </div>
-    `;
-  }
-
-  function rerenderSectionInPlace(section, jnKey, appState, callbacks) {
-    const todayTrades = getTodayTradesFromState(appState, jnKey);
-    const nextHtml = renderTradesSection(todayTrades, jnKey, appState);
-    if (section && 'outerHTML' in section) {
-      try {
-        section.outerHTML = nextHtml;
-        return;
-      } catch (_) {
-        // Fallback when section is detached from parentNode
-      }
-    }
-    if (typeof callbacks?.onRerender === 'function') {
-      callbacks.onRerender(jnKey, nextHtml);
-    }
-  }
-
-  /**
-   * 交易记录区块统一点击事件处理（委托调用）
-   * @returns {boolean} 是否已命中并处理该点击事件
-   */
-  function handleTradesClick(target, e, appState, callbacks = {}) {
+  function handleTradesClick(target, e, _appState, callbacks = {}) {
     const el = target && typeof target.closest === 'function'
       ? target
       : (e?.target && typeof e.target.closest === 'function' ? e.target : e?.target?.parentElement);
     if (!el || typeof el.closest !== 'function') return false;
 
-    // 1. “今日 / 最近”分段 Tab 切换（再次点击已激活 Tab 收起回折叠摘要条）
-    const tabBtn = el.closest('.ykt-tab-btn');
-    if (tabBtn) {
-      if (e && typeof e.preventDefault === 'function') e.preventDefault();
-      if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
-      const section = tabBtn.closest('.ykt-trades-section');
-      const jnKey = String(tabBtn.dataset?.jinnang || section?.dataset?.jinnang || '');
-      const mode = tabBtn.dataset?.mode;
-      if (!jnKey || (mode !== 'today' && mode !== 'recent')) return false;
-
-      const modeMap = getTradeViewModeMap(appState, true);
-      const prevMode = modeMap[jnKey] || null;
-      const nextMode = prevMode === mode ? null : mode;
-      modeMap[jnKey] = nextMode;
-
-      rerenderSectionInPlace(section, jnKey, appState, callbacks);
-      if (typeof callbacks?.onViewModeChange === 'function') {
-        callbacks.onViewModeChange(jnKey, nextMode);
-      }
-      return true;
-    }
-
-    // 1b. 今日无调仓展开态下的“查看最近 N 笔”快捷切换按钮
-    const emptySwitchBtn = el.closest('.ykt-trades-empty-switch');
-    if (emptySwitchBtn) {
-      if (e && typeof e.preventDefault === 'function') e.preventDefault();
-      if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
-      const section = emptySwitchBtn.closest('.ykt-trades-section');
-      const jnKey = String(emptySwitchBtn.dataset?.jinnang || section?.dataset?.jinnang || '');
-      if (!jnKey) return false;
-
-      const modeMap = getTradeViewModeMap(appState, true);
-      modeMap[jnKey] = 'recent';
-      rerenderSectionInPlace(section, jnKey, appState, callbacks);
-      if (typeof callbacks?.onViewModeChange === 'function') {
-        callbacks.onViewModeChange(jnKey, 'recent');
-      }
-      return true;
-    }
-
-    // 2. 折叠态摘要条点击：今日有交易或无历史记录时展开 today，否则智能直达 recent
-    const summaryBar = el.closest('.ykt-trades-summary');
-    if (summaryBar) {
-      if (e && typeof e.preventDefault === 'function') e.preventDefault();
-      if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
-      const section = summaryBar.closest('.ykt-trades-section');
-      const jnKey = String(summaryBar.dataset?.jinnang || section?.dataset?.jinnang || '');
-      if (!jnKey) return false;
-
-      const todayTrades = getTodayTradesFromState(appState, jnKey).filter(Boolean);
-      const recentTrades = getRecentTradesFromState(appState, jnKey).filter(Boolean);
-      const nextMode = (todayTrades.length > 0 || recentTrades.length === 0) ? 'today' : 'recent';
-
-      const modeMap = getTradeViewModeMap(appState, true);
-      modeMap[jnKey] = nextMode;
-
-      rerenderSectionInPlace(section, jnKey, appState, callbacks);
-      if (typeof callbacks?.onViewModeChange === 'function') {
-        callbacks.onViewModeChange(jnKey, nextMode);
-      }
-      return true;
-    }
-
-    // 3. 交易信号卡片点击：跳转对应股票详情
     const tradeCard = el.closest('.ykt-trade-card');
     if (tradeCard) {
       if (e && typeof e.preventDefault === 'function') e.preventDefault();
@@ -514,6 +439,7 @@
 
   const tradesPanel = {
     summarizeTodayTrades,
+    renderTradesHeaderTrigger,
     renderTradesSection,
     renderTradeCard,
     resolveTradeCategory,

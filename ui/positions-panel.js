@@ -20,11 +20,6 @@
     '<path d="M3.2 8.4l3.1 3.1 6.5-6.6"></path>' +
     '</svg>';
 
-  const EXTERNAL_JUMP_SVG =
-    '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-    '<path d="M3.5 8.5L8.5 3.5M4.5 3.5h4v4"></path>' +
-    '</svg>';
-
   const CHEVRON_DOWN_SVG =
     '<svg class="ykt-cleared-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
     '<path d="M19 9l-7 7-7-7"></path>' +
@@ -155,18 +150,19 @@
 
   function renderActivePositionCard(position, jinNangId, appState) {
     const utils = getUtils();
-    const { escapeHtml, isPositionOpenedToday } = utils;
+    const { escapeHtml, isPositionOpenedToday, parseSignedPercent } = utils;
 
     const weight = Math.max(0, Number(position?.weight) || 0);
-    const barWidth = Math.min(weight, 100);
     const stockName = position?.stockName || '未知';
     const stockCode = String(position?.stockCode || '').trim();
     const industry = String(position?.industry || '').trim();
     const isNewToday = isPositionOpenedToday(position, jinNangId, appState);
     const pnl = computePositionPnL(position);
+    const dayPnl = parseSignedPercent(position?.dayChange, '--');
 
     const currentPriceDisplay = formatPriceChipValue(position?.currentPrice, stockCode);
     const costBasisDisplay = formatPriceChipValue(position?.costBasis, stockCode);
+    const hasPriceInfo = currentPriceDisplay !== '--' || costBasisDisplay !== '--';
 
     const copyBtnHtml = stockCode
       ? `<button type="button" class="copy-stock-btn" data-copy-code="${escapeHtml(stockCode)}" title="复制股票代码" aria-label="复制股票代码">${COPY_ICON_SVG}${CHECK_ICON_SVG}<span class="copy-feedback-tip" aria-hidden="true">已复制</span></button>`
@@ -180,40 +176,37 @@
       ? `<span class="stock-industry-tag" title="${escapeHtml(industry)}">${escapeHtml(industry)}</span>`
       : '';
 
+    const hoverPriceHtml = hasPriceInfo
+      ? `<div class="pos-hover-price-tip" role="tooltip">` +
+          `<span class="price-tip-item"><span class="price-tip-label">现价</span><span class="price-tip-val">${escapeHtml(currentPriceDisplay)}</span></span>` +
+          `<span class="price-tip-sep">·</span>` +
+          `<span class="price-tip-item"><span class="price-tip-label">成本</span><span class="price-tip-val">${escapeHtml(costBasisDisplay)}</span></span>` +
+        `</div>`
+      : '';
+
     return `
       <div class="ykt-position-card active-holding is-${pnl.state}" data-stock="${escapeHtml(stockCode)}">
+        ${hoverPriceHtml}
         <div class="pos-row-primary">
           <span class="stock-name" title="${escapeHtml(stockName)}">${escapeHtml(stockName)}</span>
-          <span class="gain-loss-hero gain-loss ${pnl.className}">${escapeHtml(pnl.display)}</span>
+          <span class="weight-pill">仓位 ${weight.toFixed(1)}%</span>
         </div>
         <div class="pos-row-meta">
           <span class="stock-code-group">
             <span class="stock-code">${escapeHtml(stockCode || '--')}</span>
             ${copyBtnHtml}
           </span>
-          ${newTagHtml}
-          ${industryTagHtml}
+          ${(newTagHtml || industryTagHtml) ? `<span class="pos-tags-right">${newTagHtml}${industryTagHtml}</span>` : ''}
         </div>
-        <div class="price-compare-row">
-          <span class="price-compare-item">
-            <span class="price-compare-label">现价</span>
-            <span class="price-compare-val">${escapeHtml(currentPriceDisplay)}</span>
-          </span>
-          <span class="price-compare-item">
-            <span class="price-compare-label">成本</span>
-            <span class="price-compare-val">${escapeHtml(costBasisDisplay)}</span>
-          </span>
-        </div>
-        <div class="weight-footer">
-          <div class="weight-bar">
-            <div class="weight-fill" style="width: ${barWidth}%"></div>
+        <div class="pos-metrics-row">
+          <div class="pos-metric-col">
+            <span class="pos-metric-label">持仓盈亏</span>
+            <span class="pos-metric-val gain-loss ${pnl.className}">${escapeHtml(pnl.display)}</span>
           </div>
-          <div class="weight-meta-row">
-            <span class="weight-text">仓位 ${weight.toFixed(1)}%</span>
-            <span class="xueqiu-jump-indicator" aria-hidden="true">
-              <span>雪球</span>
-              ${EXTERNAL_JUMP_SVG}
-            </span>
+          <div class="pos-metric-divider" aria-hidden="true"></div>
+          <div class="pos-metric-col is-right">
+            <span class="pos-metric-label">今日涨跌</span>
+            <span class="pos-metric-val ${dayPnl.className}">${escapeHtml(dayPnl.display)}</span>
           </div>
         </div>
       </div>
@@ -325,39 +318,15 @@
     const rawActive = positions.filter(p => p && !isClearedPosition(p));
     const clearedPositions = positions.filter(p => p && isClearedPosition(p));
 
-    const sortBy = appState?.uiState?.positionSortBy?.[jnKey] === 'pnl' ? 'pnl' : 'weight';
-    const activePositions = sortActivePositions(rawActive, sortBy);
-
+    // 默认按仓位占比从高到低排列，移除冗余排序分段器
+    const activePositions = sortActivePositions(rawActive, 'weight');
     const totalWeight = activePositions.reduce((sum, pos) => sum + (Number(pos.weight) || 0), 0);
-    const gaugeWidth = Math.max(0, Math.min(totalWeight, 100));
 
     const explicitExpanded = appState?.uiState?.clearedExpanded?.[jnKey];
     const isClearedExpanded =
       typeof explicitExpanded === 'boolean'
         ? explicitExpanded
         : activePositions.length === 0;
-
-    const sortTabsHtml =
-      activePositions.length > 1
-        ? `<div class="ykt-pos-sort-tabs" role="tablist" aria-label="持仓排序">
-            <button
-              type="button"
-              class="ykt-pos-sort-btn ${sortBy === 'weight' ? 'active' : ''}"
-              data-action="sort-positions"
-              data-sort="weight"
-              data-jinnang="${safeId}"
-              aria-pressed="${sortBy === 'weight' ? 'true' : 'false'}"
-            >按仓位</button>
-            <button
-              type="button"
-              class="ykt-pos-sort-btn ${sortBy === 'pnl' ? 'active' : ''}"
-              data-action="sort-positions"
-              data-sort="pnl"
-              data-jinnang="${safeId}"
-              aria-pressed="${sortBy === 'pnl' ? 'true' : 'false'}"
-            >按盈亏</button>
-          </div>`
-        : '';
 
     const activeHtml =
       activePositions.length > 0
@@ -374,13 +343,9 @@
           <div class="ykt-positions-heading-left">
             <div class="ykt-section-title">当前持仓</div>
             <div class="ykt-section-stats">
-              <span>${activePositions.length}只 · ${totalWeight.toFixed(1)}%</span>
-              <span class="ykt-total-weight-gauge" title="总仓位 ${totalWeight.toFixed(1)}%">
-                <span class="ykt-total-weight-gauge-fill" style="width: ${gaugeWidth.toFixed(1)}%"></span>
-              </span>
+              <span>${activePositions.length}只 · 总仓位 ${totalWeight.toFixed(1)}%</span>
             </div>
           </div>
-          ${sortTabsHtml}
         </div>
         ${activeHtml}
         ${clearedHtml}

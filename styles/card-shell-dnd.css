@@ -32,14 +32,21 @@
   border: 1px solid var(--ykt-border, #e2e8f0);
   border-radius: 13px;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04), 0 1px 2px rgba(15, 23, 42, 0.02);
-  overflow: hidden;
+  overflow: visible;
   margin-bottom: 11px;
   transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
 
-.jinnang-section:hover {
+.jinnang-section:hover,
+.jinnang-section:focus-within {
+  z-index: 20;
   border-color: var(--ykt-border-strong, #cbd5e1);
   box-shadow: 0 4px 14px rgba(15, 23, 42, 0.065);
+}
+
+.jinnang-section.has-open-popover {
+  z-index: 45 !important;
+  border-color: var(--ykt-border-strong, #cbd5e1);
 }
 
 .jinnang-section.is-collapsed {
@@ -51,6 +58,8 @@
    ============================================ */
 
 .ykt-jinnang-header {
+  position: relative;
+  border-radius: 12px 12px 0 0;
   padding: 9px 10px 9px 7px;
   background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
   border-bottom: 1px solid #e8edf4;
@@ -328,6 +337,7 @@
   gap: 7px;
   padding: 6.5px 11px 7.5px 11px;
   background: #f8fafc;
+  border-radius: 0 0 12px 12px;
   cursor: pointer;
   user-select: none;
   font-variant-numeric: tabular-nums;

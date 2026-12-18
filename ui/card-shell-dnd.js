@@ -7,6 +7,7 @@
   const YKT_UI = (global.YKT_UI = global.YKT_UI || {});
 
   const DELETE_CONFIRM_TIMEOUT_MS = 3000;
+  const POPOVER_CLOSE_DELAY_MS = 220;
   const DRAG_THRESHOLD_PX = 4;
   const AUTO_SCROLL_EDGE_PX = 48;
   const AUTO_SCROLL_MAX_STEP_PX = 12;
@@ -15,6 +16,76 @@
   let pendingDeleteId = null;
   let pendingDeleteTimer = null;
   let suppressClickUntil = 0;
+
+  // 头部悬停/锁定浮层状态管理（解决跨间隙移入消失无法滚轮浏览的问题）
+  let activePopoverWrap = null;
+  let popoverCloseTimer = null;
+
+  function clearPopoverCloseTimer() {
+    if (popoverCloseTimer) {
+      clearTimeout(popoverCloseTimer);
+      popoverCloseTimer = null;
+    }
+  }
+
+  function ensureActivePopoverConnected() {
+    if (activePopoverWrap && activePopoverWrap.isConnected === false) {
+      clearPopoverCloseTimer();
+      activePopoverWrap = null;
+    }
+  }
+
+  function closeActivePopover({ force = false } = {}) {
+    ensureActivePopoverConnected();
+    clearPopoverCloseTimer();
+    if (!activePopoverWrap) return;
+    if (!force && activePopoverWrap.classList?.contains('is-pinned')) return;
+
+    const prevWrap = activePopoverWrap;
+    activePopoverWrap = null;
+    prevWrap.classList?.remove('is-open', 'is-pinned');
+    const cardEl = prevWrap.closest?.('.jinnang-section');
+    if (cardEl && !cardEl.querySelector('.ykt-overview-trigger-wrap.is-open, .ykt-trades-trigger-wrap.is-open')) {
+      cardEl.classList.remove('has-open-popover');
+    }
+  }
+
+  function openPopoverWrap(wrapEl, { pin = false } = {}) {
+    ensureActivePopoverConnected();
+    if (!wrapEl) return;
+    clearPopoverCloseTimer();
+
+    if (activePopoverWrap && activePopoverWrap !== wrapEl) {
+      const prevWrap = activePopoverWrap;
+      activePopoverWrap = null;
+      prevWrap.classList?.remove('is-open', 'is-pinned');
+      const prevCard = prevWrap.closest?.('.jinnang-section');
+      if (prevCard) prevCard.classList.remove('has-open-popover');
+    }
+
+    activePopoverWrap = wrapEl;
+    wrapEl.classList.add('is-open');
+    if (pin) {
+      wrapEl.classList.add('is-pinned');
+    }
+    const cardEl = wrapEl.closest?.('.jinnang-section');
+    if (cardEl) {
+      cardEl.classList.add('has-open-popover');
+    }
+  }
+
+  function scheduleClosePopover(wrapEl) {
+    if (!wrapEl || wrapEl !== activePopoverWrap) return;
+    if (wrapEl.classList?.contains('is-pinned')) return;
+
+    clearPopoverCloseTimer();
+    popoverCloseTimer = setTimeout(() => {
+      popoverCloseTimer = null;
+      if (activePopoverWrap === wrapEl && !wrapEl.classList?.contains('is-pinned')) {
+        closeActivePopover({ force: true });
+      }
+    }, POPOVER_CLOSE_DELAY_MS);
+  }
 
   const GRIP_ICON_SVG =
     '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">' +
@@ -172,32 +243,45 @@
     return `<button type="button" class="ykt-icon-btn delete-btn" data-id="${safeId}" title="移除监控" aria-label="移除监控">${DELETE_ICON_SVG}</button>`;
   }
 
-  function renderHeaderMetaInner(fetchedAt, todayTrades) {
+  function renderHeaderMetaInner(summary, positions, todayTrades, recentTrades) {
     const parts = [];
-    const syncLabel = formatSyncLabel(fetchedAt);
-    if (syncLabel) {
-      parts.push(`<span class="ykt-card-sync-time" title="最近同步 ${escapeHtml(syncLabel)}">${escapeHtml(syncLabel)}</span>`);
-    }
-    const tradeCount = Array.isArray(todayTrades) ? todayTrades.length : 0;
-    if (tradeCount > 0) {
+    const activePositions = Array.isArray(positions)
+      ? positions.filter(p => p && !p.isCleared && (Number(p.weight) || 0) > 0)
+      : [];
+    const totalWeight = activePositions.reduce((sum, p) => sum + (Number(p.weight) || 0), 0);
+
+    if (YKT_UI.summaryPanel && typeof YKT_UI.summaryPanel.renderOverviewHeaderTrigger === 'function') {
       parts.push(
-        `<span class="ykt-card-trade-pill" title="今日调仓 ${tradeCount} 笔">` +
-          '<span class="ykt-card-trade-dot" aria-hidden="true"></span>' +
-          `今日${tradeCount}笔` +
-        '</span>'
+        YKT_UI.summaryPanel.renderOverviewHeaderTrigger(summary, {
+          totalWeight,
+          activeCount: activePositions.length,
+        })
       );
     }
+
+    if (YKT_UI.tradesPanel && typeof YKT_UI.tradesPanel.renderTradesHeaderTrigger === 'function') {
+      parts.push(YKT_UI.tradesPanel.renderTradesHeaderTrigger(todayTrades, recentTrades));
+    }
+
     return parts.join('');
   }
 
   function countTodayTradeSignals(todayTrades) {
     let buyCount = 0;
     let sellCount = 0;
+    let validCount = 0;
     if (!Array.isArray(todayTrades)) {
       return { total: 0, buyCount: 0, sellCount: 0 };
     }
+    const u = getUtils();
+    const todayStart = typeof u.getBeijingTodayStart === 'function' ? u.getBeijingTodayStart() : 0;
+
     for (const t of todayTrades) {
       if (!t) continue;
+      if (todayStart > 0 && Number(t.tradeTime) > 0 && Number(t.tradeTime) < todayStart) {
+        continue;
+      }
+      validCount += 1;
       const cat = t.tradeCategory || '';
       const typeText = String(t.tradeType || '');
       if (cat === 'open' || cat === 'add' || /买|建仓|加仓/.test(typeText)) {
@@ -206,7 +290,7 @@
         sellCount += 1;
       }
     }
-    return { total: todayTrades.length, buyCount, sellCount };
+    return { total: validCount, buyCount, sellCount };
   }
 
   function renderCollapsedRadarInner(summary, positions, todayTrades, fetchedAt) {
@@ -218,7 +302,7 @@
         `<span class="ykt-radar-yield-val">${escapeHtml(yieldInfo.display)}</span>` +
       '</span>';
 
-    // 2. 仓位指标 + 28px 视觉进度条
+    // 2. 仓位指标（纯文本展示，不显示无意义进度条）
     const activePositions = Array.isArray(positions)
       ? positions.filter(p => p && !p.isCleared && (Number(p.weight) || 0) > 0)
       : [];
@@ -230,22 +314,19 @@
     const posHtml =
       '<span class="ykt-radar-pos">' +
         `<span class="ykt-radar-pos-text">${activeCount}只 · 仓位 ${weightRounded}%</span>` +
-        '<span class="ykt-radar-pos-bar" aria-hidden="true">' +
-          `<span class="ykt-radar-pos-fill" style="width: ${weightRounded}%"></span>` +
-        '</span>' +
       '</span>';
 
-    // 3. 今日调仓信号
+    // 3. 今日调仓信号（严格按实际操作笔数统计）
     const sig = countTodayTradeSignals(todayTrades);
     let signalHtml;
     if (sig.total > 0) {
       let innerSignal;
       if (sig.buyCount > 0 && sig.sellCount > 0) {
-        innerSignal = `<span class="is-buy">买${sig.buyCount}</span><span class="ykt-radar-sep">·</span><span class="is-sell">卖${sig.sellCount}</span>`;
+        innerSignal = `<span class="is-buy">买${sig.buyCount}笔</span><span class="ykt-radar-sep">·</span><span class="is-sell">卖${sig.sellCount}笔</span>`;
       } else if (sig.buyCount > 0) {
-        innerSignal = `<span class="is-buy">买${sig.buyCount}</span>`;
+        innerSignal = `<span class="is-buy">买${sig.buyCount}笔</span>`;
       } else if (sig.sellCount > 0) {
-        innerSignal = `<span class="is-sell">卖${sig.sellCount}</span>`;
+        innerSignal = `<span class="is-sell">卖${sig.sellCount}笔</span>`;
       } else {
         innerSignal = `${sig.total}笔调仓`;
       }
@@ -266,12 +347,14 @@
   function extractCardMetrics(jnId, appState) {
     const positionsMap = resolveDataMap(appState, 'positions');
     const todayTradesMap = resolveDataMap(appState, 'todayTrades');
+    const recentTradesMap = resolveDataMap(appState, 'recentTrades');
     const summariesMap = resolveDataMap(appState, 'summaries');
     const fetchedAtMap = resolveDataMap(appState, 'fetchedAtMap');
 
     return {
       positions: positionsMap[jnId] || [],
       todayTrades: todayTradesMap[jnId] || [],
+      recentTrades: recentTradesMap[jnId] || [],
       summary: summariesMap[jnId] || null,
       fetchedAt: fetchedAtMap[jnId] || null,
     };
@@ -288,10 +371,10 @@
     const isCollapsed = isCardCollapsed(jnId, appState);
     const isRefreshing = isCardRefreshing(jnId, appState);
     const isConfirming = isConfirmingDelete(jnId, appState);
-    const { positions, todayTrades, summary, fetchedAt } = extractCardMetrics(jnId, appState);
+    const { positions, todayTrades, recentTrades, summary, fetchedAt } = extractCardMetrics(jnId, appState);
 
     const safeTooltip = escapeHtml(formatJinNangTooltip(jinNang, fetchedAt));
-    const headerMetaHtml = renderHeaderMetaInner(fetchedAt, todayTrades);
+    const headerMetaHtml = renderHeaderMetaInner(summary, positions, todayTrades, recentTrades);
     const radarInnerHtml = renderCollapsedRadarInner(summary, positions, todayTrades, fetchedAt);
 
     const rootClasses = [
@@ -338,7 +421,7 @@
     const isCollapsed = isCardCollapsed(jnId, appState, cardEl);
     const isRefreshing = isCardRefreshing(jnId, appState);
     const isConfirming = isConfirmingDelete(jnId, appState);
-    const { positions, todayTrades, summary, fetchedAt } = extractCardMetrics(jnId, appState);
+    const { positions, todayTrades, recentTrades, summary, fetchedAt } = extractCardMetrics(jnId, appState);
 
     cardEl.classList.toggle('is-collapsed', isCollapsed);
     cardEl.classList.toggle('refreshing', isRefreshing);
@@ -360,12 +443,35 @@
       }
     }
 
-    // 2. 展开态头部同步时间与今日调仓微标
+    // 2. 展开态头部概览悬停胶囊与调仓悬停胶囊（后台刷新时无损保留已打开浮层与滚动条位置）
     const headerMetaEl = cardEl.querySelector('.ykt-card-header-meta');
     if (headerMetaEl) {
-      const nextMetaHtml = renderHeaderMetaInner(fetchedAt, todayTrades);
+      const nextMetaHtml = renderHeaderMetaInner(summary, positions, todayTrades, recentTrades);
       if (headerMetaEl.innerHTML !== nextMetaHtml) {
+        const openOverview = headerMetaEl.querySelector('.ykt-overview-trigger-wrap.is-open');
+        const openTrades = headerMetaEl.querySelector('.ykt-trades-trigger-wrap.is-open');
+        const wasPinned = Boolean(
+          (openOverview && openOverview.classList.contains('is-pinned')) ||
+          (openTrades && openTrades.classList.contains('is-pinned'))
+        );
+        const prevTradesList = headerMetaEl.querySelector('.ykt-trades-popover-list');
+        const savedScrollTop = prevTradesList ? prevTradesList.scrollTop : 0;
+
         headerMetaEl.innerHTML = nextMetaHtml;
+
+        if (openOverview) {
+          const nextWrap = headerMetaEl.querySelector('.ykt-overview-trigger-wrap');
+          if (nextWrap) openPopoverWrap(nextWrap, { pin: wasPinned });
+        } else if (openTrades) {
+          const nextWrap = headerMetaEl.querySelector('.ykt-trades-trigger-wrap');
+          if (nextWrap) {
+            openPopoverWrap(nextWrap, { pin: wasPinned });
+            const nextList = nextWrap.querySelector('.ykt-trades-popover-list');
+            if (nextList && savedScrollTop > 0) {
+              nextList.scrollTop = savedScrollTop;
+            }
+          }
+        }
       }
     }
 
@@ -516,8 +622,29 @@
       return true;
     }
 
-    // 拖拽把手本身点击不触发头部折叠
+    // 拖拽把手不触发头部折叠
     if (el.closest('.ykt-drag-handle')) {
+      e?.stopPropagation?.();
+      return true;
+    }
+
+    // 悬停概览/调仓胶囊：点击胶囊可锁定/解锁常驻浮层，点击浮层空白区域不触发卡片折叠
+    const triggerBtn = el.closest('.ykt-overview-pill, .ykt-trades-pill');
+    if (triggerBtn) {
+      e?.preventDefault?.();
+      e?.stopPropagation?.();
+      const wrapEl = triggerBtn.closest('.ykt-overview-trigger-wrap, .ykt-trades-trigger-wrap');
+      if (wrapEl) {
+        if (wrapEl.classList.contains('is-pinned')) {
+          closeActivePopover({ force: true });
+        } else {
+          openPopoverWrap(wrapEl, { pin: true });
+        }
+      }
+      return true;
+    }
+
+    if (el.closest('.ykt-overview-trigger-wrap') || el.closest('.ykt-trades-trigger-wrap')) {
       e?.stopPropagation?.();
       return true;
     }
@@ -1059,9 +1186,53 @@
       }
     }
 
+    // 悬停意图控制：鼠标从胶囊移向下方浮层时保留 220ms 缓冲，进入浮层后持续保持打开以便顺滑滚轮翻阅
+    function onPopoverMouseOver(e) {
+      if (dragState?.active) return;
+      ensureActivePopoverConnected();
+      const rawTarget = e.target;
+      const el = rawTarget && typeof rawTarget.closest === 'function' ? rawTarget : rawTarget?.parentElement;
+      const wrap = el?.closest?.('.ykt-overview-trigger-wrap, .ykt-trades-trigger-wrap');
+      if (!wrap || !listContainerEl.contains(wrap)) return;
+
+      if (activePopoverWrap && activePopoverWrap.classList?.contains('is-pinned') && activePopoverWrap !== wrap) {
+        return;
+      }
+      openPopoverWrap(wrap, { pin: false });
+    }
+
+    function onPopoverMouseOut(e) {
+      const rawTarget = e.target;
+      const el = rawTarget && typeof rawTarget.closest === 'function' ? rawTarget : rawTarget?.parentElement;
+      const wrap = el?.closest?.('.ykt-overview-trigger-wrap, .ykt-trades-trigger-wrap');
+      if (!wrap || wrap !== activePopoverWrap) return;
+
+      const related = e.relatedTarget;
+      if (related && wrap.contains(related)) return;
+      scheduleClosePopover(wrap);
+    }
+
+    function onDocPointerDown(e) {
+      if (!activePopoverWrap) return;
+      const target = e.target;
+      if (target && !activePopoverWrap.contains(target)) {
+        closeActivePopover({ force: true });
+      }
+    }
+
+    function onDocKeyDown(e) {
+      if (e.key === 'Escape' && activePopoverWrap) {
+        closeActivePopover({ force: true });
+      }
+    }
+
     listContainerEl.addEventListener('pointerdown', onPointerDown);
     listContainerEl.addEventListener('keydown', onKeyDown);
     listContainerEl.addEventListener('focusout', onFocusOut);
+    listContainerEl.addEventListener('mouseover', onPopoverMouseOver);
+    listContainerEl.addEventListener('mouseout', onPopoverMouseOut);
+    doc?.addEventListener?.('pointerdown', onDocPointerDown);
+    doc?.addEventListener?.('keydown', onDocKeyDown);
     win?.addEventListener?.('blur', onWindowBlur);
 
     return {
@@ -1073,9 +1244,14 @@
         if (kbGrabState) {
           exitKeyboardGrab({ cancelled: true });
         }
+        closeActivePopover({ force: true });
         listContainerEl.removeEventListener('pointerdown', onPointerDown);
         listContainerEl.removeEventListener('keydown', onKeyDown);
         listContainerEl.removeEventListener('focusout', onFocusOut);
+        listContainerEl.removeEventListener('mouseover', onPopoverMouseOver);
+        listContainerEl.removeEventListener('mouseout', onPopoverMouseOut);
+        doc?.removeEventListener?.('pointerdown', onDocPointerDown);
+        doc?.removeEventListener?.('keydown', onDocKeyDown);
         win?.removeEventListener?.('blur', onWindowBlur);
       },
     };
