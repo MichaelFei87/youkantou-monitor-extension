@@ -235,7 +235,7 @@
     const isSemanticLabel = pctText === '空仓' || pctText === '半仓' || pctText === '满仓';
     const countHtml = posInfo.activeCount > 0
       ? `<span class="ykt-pos-count">${posInfo.activeCount}只</span>`
-      : '';
+      : '<span class="ykt-pos-count is-empty" aria-hidden="true"></span>';
     const tooltip = isZero
       ? '当前空仓 (0.0%)'
       : (posInfo.activeCount > 0
@@ -255,14 +255,15 @@
   }
 
   function renderHeaderMetaInner(summary, positions, todayTrades, recentTrades) {
-    const parts = [];
+    const leftParts = [];
+    const rightParts = [];
     const u = getUtils();
     const posInfo = typeof u.resolvePortfolioPosition === 'function'
       ? u.resolvePortfolioPosition(summary, positions)
       : { pct: 0, display: '--', activeCount: 0 };
 
     if (YKT_UI.summaryPanel && typeof YKT_UI.summaryPanel.renderOverviewHeaderTrigger === 'function') {
-      parts.push(
+      leftParts.push(
         YKT_UI.summaryPanel.renderOverviewHeaderTrigger(summary, {
           positions,
           totalWeight: posInfo.pct,
@@ -272,19 +273,23 @@
     }
 
     if (YKT_UI.tradesPanel && typeof YKT_UI.tradesPanel.renderTradesHeaderTrigger === 'function') {
-      parts.push(YKT_UI.tradesPanel.renderTradesHeaderTrigger(todayTrades, recentTrades));
+      leftParts.push(YKT_UI.tradesPanel.renderTradesHeaderTrigger(todayTrades, recentTrades));
     }
 
     if (YKT_UI.summaryPanel && typeof YKT_UI.summaryPanel.renderYtdHeaderPill === 'function') {
-      parts.push(YKT_UI.summaryPanel.renderYtdHeaderPill(summary));
+      rightParts.push(YKT_UI.summaryPanel.renderYtdHeaderPill(summary));
     }
 
     const posStatHtml = renderHeaderPositionStat(posInfo, positions);
     if (posStatHtml) {
-      parts.push(posStatHtml);
+      rightParts.push(posStatHtml);
     }
 
-    return parts.join('');
+    const rightHtml = rightParts.length > 0
+      ? `<div class="ykt-card-header-right">${rightParts.join('')}</div>`
+      : '';
+
+    return leftParts.join('') + rightHtml;
   }
 
   function extractCardMetrics(jnId, appState) {

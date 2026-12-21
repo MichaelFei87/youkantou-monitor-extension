@@ -222,11 +222,19 @@
 }
 
 /* ============================================
-   仓位 Slider 指示器（统一跟随用户所选主题色，不按比例变色）
+   右侧对齐指标组：今年以来收益（固定列宽左对齐） + 持股数 + 主题色仓位 Slider
    ============================================ */
 
-.ykt-header-pos-stat {
+.ykt-card-header-right {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.ykt-header-pos-stat {
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -238,9 +246,13 @@
 }
 
 .ykt-pos-count {
+  display: inline-block;
+  min-width: 24px;
+  text-align: right;
   font-size: 10px;
   font-weight: 500;
   color: #64748b;
+  flex-shrink: 0;
 }
 
 .ykt-pos-slider {
@@ -287,12 +299,14 @@
 }
 
 .ykt-pos-pct {
+  display: inline-block;
   font-size: 10.5px;
   font-weight: 700;
   color: var(--theme-primary, #1a73e8);
-  min-width: 28px;
+  min-width: 36px;
   text-align: right;
   letter-spacing: -0.025em;
+  flex-shrink: 0;
 }
 
 .ykt-pos-slider.is-compact {
