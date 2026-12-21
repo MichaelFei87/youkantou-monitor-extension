@@ -8,6 +8,7 @@ const CONFIG = {
   YKT_API_SECRET: 'no.secret',
   YKT_API_TIMEOUT: 12000,
   YKT_API_MAX_RETRIES: 1,
+  YKT_CLOCK_DRIFT_THRESHOLD_MS: 60000,
   TENCENT_QUOTE_API: 'https://qt.gtimg.cn/q=',
   EASTMONEY_SUGGEST_API: 'https://searchapi.eastmoney.com/api/suggest/get',
   XUEQIU_STOCK_URL: 'https://xueqiu.com/S/',
@@ -39,8 +40,11 @@ let initPromise = null;
 const apiWarningByJinNang = new Map();
 const quoteWarningByJinNang = new Map();
 const healAttemptAt = new Map();
+const initialSeedAttempted = new Set();
 let isHealingInFlight = false;
 let cachedYktToken = null;
+let yktClockOffsetMs = 0;
+let yktClockOffsetLoaded = false;
 
 // ============================================
 // 全局存储互斥锁 - 杜绝并发 Read-Modify-Write 覆盖与脏写
@@ -283,8 +287,62 @@ function generateNonce() {
   return `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}-${Math.random().toString(16).slice(2)}`;
 }
 
+const MIN_VALID_SERVER_TIME_MS = 1577836800000; // 2020-01-01T00:00:00Z
+
+async function loadYktClockOffset() {
+  if (yktClockOffsetLoaded) return yktClockOffsetMs;
+  yktClockOffsetLoaded = true;
+  try {
+    if (chrome?.storage?.session?.get) {
+      const data = await chrome.storage.session.get(['yktClockOffsetMs']);
+      const saved = Number(data?.yktClockOffsetMs);
+      if (Number.isFinite(saved)) {
+        yktClockOffsetMs = saved;
+      }
+    }
+  } catch (_) {}
+  return yktClockOffsetMs;
+}
+
+function extractServerTimeMs(data, response) {
+  const fromBody = Number(data?.result?.updateTime);
+  if (Number.isFinite(fromBody) && fromBody > MIN_VALID_SERVER_TIME_MS) {
+    return fromBody;
+  }
+  const dateHeader = response?.headers?.get?.('date');
+  if (dateHeader) {
+    const parsed = Date.parse(dateHeader);
+    if (Number.isFinite(parsed) && parsed > MIN_VALID_SERVER_TIME_MS) {
+      return parsed;
+    }
+  }
+  return null;
+}
+
+function calibrateYktClockOffset(serverTimeMs, { force = false } = {}) {
+  if (!Number.isFinite(serverTimeMs) || serverTimeMs <= MIN_VALID_SERVER_TIME_MS) {
+    return false;
+  }
+  const rawOffset = Math.round(serverTimeMs - Date.now());
+  const nextOffset = (force || Math.abs(rawOffset) > CONFIG.YKT_CLOCK_DRIFT_THRESHOLD_MS)
+    ? rawOffset
+    : 0;
+
+  if (force || Math.abs(nextOffset - yktClockOffsetMs) > 5000 || (nextOffset === 0 && yktClockOffsetMs !== 0)) {
+    yktClockOffsetMs = nextOffset;
+    yktClockOffsetLoaded = true;
+    console.log('[YktApi] 校准服务端时钟偏移(ms):', yktClockOffsetMs);
+    try {
+      if (chrome?.storage?.session?.set) {
+        chrome.storage.session.set({ yktClockOffsetMs }).catch?.(() => {});
+      }
+    } catch (_) {}
+  }
+  return true;
+}
+
 function buildYktSignedHeaders(yktToken = '', extraHeaders = {}) {
-  const timestamp = String(Date.now());
+  const timestamp = String(Date.now() + yktClockOffsetMs);
   const nonce = generateNonce();
   const sign = md5Hex(`${nonce}${timestamp}${CONFIG.YKT_API_SECRET}`);
   return {
@@ -326,8 +384,9 @@ async function saveYktToken(rawToken) {
 async function fetchYktApi(
   path,
   payload,
-  { extraHeaders = {}, yktToken = '', retriedWithoutToken = false, attempt = 0 } = {}
+  { extraHeaders = {}, yktToken = '', retriedWithoutToken = false, retriedWithClockSync = false, attempt = 0 } = {}
 ) {
+  await loadYktClockOffset();
   const url = `${CONFIG.YKT_API_BASE}${path}`;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), CONFIG.YKT_API_TIMEOUT);
@@ -340,6 +399,8 @@ async function fetchYktApi(
       method: 'POST',
       headers: buildYktSignedHeaders(yktToken, extraHeaders),
       body: JSON.stringify(payload),
+      cache: 'no-store',
+      credentials: 'omit',
       signal: controller.signal,
     });
 
@@ -349,17 +410,44 @@ async function fetchYktApi(
     } else {
       const data = await response.json();
       const resultCode = data?.result?.code;
+      const resultMsg = typeof data?.result?.msg === 'string' ? data.result.msg : '';
+      const serverTimeMs = extractServerTimeMs(data, response);
+
+      // 本地时钟偏慢超 5 分钟会触发签名时间戳超时：自动按服务端时间校准并重试一次
+      const isTimestampError = resultCode === 400 && /时间戳|timestamp/i.test(resultMsg);
+      if (isTimestampError && serverTimeMs !== null && !retriedWithClockSync) {
+        calibrateYktClockOffset(serverTimeMs, { force: true });
+        console.warn('[YktApi] 检测到本地时钟偏差，已自动校准并重试:', path, yktClockOffsetMs);
+        clearTimeout(timeoutId);
+        return fetchYktApi(path, payload, {
+          extraHeaders,
+          yktToken,
+          retriedWithoutToken,
+          retriedWithClockSync: true,
+          attempt,
+        });
+      }
+
+      if (serverTimeMs !== null) {
+        calibrateYktClockOffset(serverTimeMs);
+      }
 
       // 22200 / 22208 表示登录态 Token 过期：自动清理并降级为匿名直连重试一次
       if ((resultCode === 22200 || resultCode === 22208) && yktToken && !retriedWithoutToken) {
         console.warn('[YktApi] 检测到登录 Token 失效，清除后降级为匿名重试:', path, resultCode);
         await saveYktToken('');
         clearTimeout(timeoutId);
-        return fetchYktApi(path, payload, { extraHeaders, yktToken: '', retriedWithoutToken: true, attempt });
+        return fetchYktApi(path, payload, {
+          extraHeaders,
+          yktToken: '',
+          retriedWithoutToken: true,
+          retriedWithClockSync,
+          attempt,
+        });
       }
 
       if (resultCode !== 0 || !data?.detail) {
-        const msg = data?.result?.msg || `接口业务异常 (code=${resultCode ?? 'unknown'})`;
+        const msg = resultMsg || `接口业务异常 (code=${resultCode ?? 'unknown'})`;
         result = { ok: false, code: resultCode, error: msg, data };
       } else {
         result = { ok: true, data };
@@ -384,6 +472,7 @@ async function fetchYktApi(
       extraHeaders,
       yktToken,
       retriedWithoutToken,
+      retriedWithClockSync,
       attempt: attempt + 1,
     });
   }
@@ -471,13 +560,39 @@ async function ensureInitialized({ resetAlarm = false } = {}) {
   }
 }
 
+function seedUncachedJinNangs(jinNangList, cache, settings = null) {
+  if (settings && settings.enabled === false) return;
+  if (!Array.isArray(jinNangList) || jinNangList.length === 0) return;
+
+  const uncachedIds = [];
+  for (const jn of jinNangList) {
+    const id = String(jn?.id ?? '').trim();
+    if (!id || initialSeedAttempted.has(id)) continue;
+    const entry = cache?.[id];
+    if (!entry || !entry.fetchedAt) {
+      initialSeedAttempted.add(id);
+      uncachedIds.push(id);
+    }
+  }
+
+  if (uncachedIds.length > 0) {
+    console.log('[Seed] 检测到未初始化缓存锦囊，静默执行首屏拉取:', uncachedIds);
+    addToRefreshQueue(uncachedIds, { force: true });
+  }
+}
+
 chrome.runtime.onInstalled.addListener(async () => {
   try {
     console.log('有看投锦囊监控已安装');
     createContextMenus();
     await ensureInitialized({ resetAlarm: true });
-    // 遵循周末及非交易时段不自动刷新的规则
-    await triggerFullRefresh({ force: false });
+    if (isWithinTradingHours()) {
+      await triggerFullRefresh({ force: false });
+    } else {
+      // 新电脑或空缓存首次安装时（即使处于休市时段）静默拉取一次首屏数据，已有缓存则严格遵守休市守卫
+      const data = await chrome.storage.local.get(['settings', 'jinNangList', 'jinNangCache']);
+      seedUncachedJinNangs(data.jinNangList || [], data.jinNangCache || {}, data.settings);
+    }
   } catch (e) {
     console.warn('[onInstalled] 执行异常:', e);
   }
@@ -1694,7 +1809,11 @@ async function fetchTencentQuotesBatch(fullCodes) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), CONFIG.QUOTE_TIMEOUT);
     try {
-      const response = await fetch(url, { signal: controller.signal });
+      const response = await fetch(url, {
+        cache: 'no-store',
+        credentials: 'omit',
+        signal: controller.signal,
+      });
 
       if (!response.ok) {
         ok = false;
@@ -1720,7 +1839,11 @@ async function fetchStockInfoFromEastmoney(shortCode) {
   const timeoutId = setTimeout(() => controller.abort(), CONFIG.QUOTE_TIMEOUT);
   try {
     const url = `${CONFIG.EASTMONEY_SUGGEST_API}?input=${encodeURIComponent(shortCode)}&type=14&count=5`;
-    const response = await fetch(url, { signal: controller.signal });
+    const response = await fetch(url, {
+      cache: 'no-store',
+      credentials: 'omit',
+      signal: controller.signal,
+    });
 
     if (!response.ok) return null;
     const data = await response.json();
@@ -2583,6 +2706,11 @@ async function getAllData() {
   const jinNangList = data.jinNangList || [];
   const cache = data.jinNangCache || {};
 
+  // 若存在首次安装（如装扩展时断网）导致从未拉取过缓存的锦囊，打开侧边栏时自动静默首屏补拉一次
+  if (!refreshQueue.isProcessing && refreshQueue.queue.length === 0) {
+    seedUncachedJinNangs(jinNangList, cache, data.settings);
+  }
+
   // 立即返回本地快照保证侧边栏毫秒级首屏渲染；若存在残缺缓存则在后台异步自愈并推送更新
   const symbolsToHeal = collectSymbolsNeedingHeal(cache, jinNangList);
   if (symbolsToHeal.length > 0) {
@@ -2765,6 +2893,7 @@ async function removeJinNang(jinNangId) {
   // 同步清理排队中的待刷新任务与告警记录
   refreshQueue.queue = refreshQueue.queue.filter(id => String(id) !== normalizedId);
   refreshQueue.forcedIds.delete(normalizedId);
+  initialSeedAttempted.delete(normalizedId);
   apiWarningByJinNang.delete(normalizedId);
   quoteWarningByJinNang.delete(normalizedId);
 
