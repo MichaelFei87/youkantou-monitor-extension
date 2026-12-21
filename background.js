@@ -41,8 +41,10 @@ let initPromise = null;
 const apiWarningByJinNang = new Map();
 const quoteWarningByJinNang = new Map();
 const healAttemptAt = new Map();
+const authorBackfillAttemptAt = new Map();
 const initialSeedAttempted = new Set();
 let isHealingInFlight = false;
+let isAuthorBackfillInFlight = false;
 let cachedYktToken = null;
 let yktClockOffsetMs = 0;
 let yktClockOffsetLoaded = false;
@@ -723,10 +725,11 @@ async function initializeStorage() {
       }
     }
 
-    // 从旧版本升级时若本地已有持仓缓存，静默建立初始共识快照基线，避免首次唤醒误发全量「新晋共识」提醒
+    // 从旧版本升级时若本地已有持仓缓存且均已具备官方 authorId，静默建立初始共识快照基线；若缺少 authorId 则待后台自动回填 Summary 后再静默建基线
     const effectiveSettings = patch.settings || data.settings || {};
     const hasExistingPositions = Object.values(effectiveCache).some(entry => (Number(entry?.positionsFetchedAt) || 0) > 0);
-    if (!data.consensusState?.initialized && hasExistingPositions) {
+    const missingAuthorIds = collectJinNangsMissingAuthorId(normalizedList, effectiveCache, { ignoreCooldown: true });
+    if (!data.consensusState?.initialized && hasExistingPositions && missingAuthorIds.length === 0) {
       const minAuthors = resolveConsensusMinAuthors(effectiveSettings);
       const baseline = computeConsensusHoldings(normalizedList, effectiveCache, minAuthors);
       patch.consensusState = buildConsensusSnapshot(baseline, {}, minAuthors, Date.now());
@@ -750,7 +753,13 @@ function deduplicateJinNangList(list) {
     const id = String(item.id).trim();
     if (!id || seen.has(id)) continue;
     seen.add(id);
-    out.push({ id, name: item.name || `锦囊 ${id}` });
+    const normalizedItem = { id, name: item.name || `锦囊 ${id}` };
+    const authorId = normalizeAuthorId(item.authorId);
+    if (authorId) normalizedItem.authorId = authorId;
+    if (typeof item.authorName === 'string' && item.authorName.trim()) {
+      normalizedItem.authorName = item.authorName.trim();
+    }
+    out.push(normalizedItem);
   }
   return out;
 }
@@ -889,9 +898,7 @@ function parseSummary(data) {
   }
   
   const d = detail;
-  const authorId = d.authorId !== undefined && d.authorId !== null && String(d.authorId).trim() !== ''
-    ? String(d.authorId).trim()
-    : '';
+  const authorId = normalizeAuthorId(d.authorId);
   const authorName = typeof d.authorName === 'string' ? d.authorName.trim() : '';
   const jinNangName = typeof d.jinNangName === 'string' ? d.jinNangName.trim() : '';
   const fullName = authorName && jinNangName ? `${authorName}的${jinNangName}` : jinNangName;
@@ -1545,14 +1552,23 @@ async function parseRepoList(data) {
 
 async function parseTradePage(data, jinNangId) {
   if (!data || !data.detail || !Array.isArray(data.detail.list)) {
-    return { trades: [], recentTrades: [], name: null };
+    return { trades: [], recentTrades: [], name: null, authorId: '', authorName: '' };
   }
   await ensureStockMetaLoaded();
 
   let name = null;
+  let authorId = '';
+  let authorName = '';
   if (data.detail.list.length > 0) {
     const firstTrade = data.detail.list[0];
     if (firstTrade.authorName && firstTrade.title) name = firstTrade.authorName + '的' + firstTrade.title;
+    for (const item of data.detail.list) {
+      if (!authorId) authorId = normalizeAuthorId(item?.authorId);
+      if (!authorName && typeof item?.authorName === 'string' && item.authorName.trim()) {
+        authorName = item.authorName.trim();
+      }
+      if (authorId && authorName) break;
+    }
   }
 
   // 收集尚未缓存名称的股票代码并批量查询
@@ -1680,9 +1696,7 @@ async function parseTradePage(data, jinNangId) {
       beforeScale: apiBeforeScale ?? 0,
       afterScale: apiAfterScale ?? 0,
       pl: item.plScale || null,
-      authorId: item.authorId !== undefined && item.authorId !== null && String(item.authorId).trim() !== ''
-        ? String(item.authorId).trim()
-        : '',
+      authorId: normalizeAuthorId(item.authorId),
       authorName: item.authorName,
       title: item.title,
     };
@@ -1694,7 +1708,7 @@ async function parseTradePage(data, jinNangId) {
   }
 
   await persistStockMetaCache();
-  return { trades: todayTrades, recentTrades, name };
+  return { trades: todayTrades, recentTrades, name, authorId, authorName };
 }
 
 // ============================================
@@ -2161,8 +2175,15 @@ async function dispatchTradeAlerts(pendingNotifications) {
 }
 
 // ============================================
-// 多投顾共识持仓计算（按「不同的人」去重）与变动提醒
+// 多投顾共识持仓计算（严格基于官方 authorId 按人去重）与变动提醒
 // ============================================
+
+function normalizeAuthorId(rawId) {
+  if (rawId === null || rawId === undefined) return '';
+  const str = String(rawId).trim();
+  if (!str || str === '0' || str === 'null' || str === 'undefined') return '';
+  return str;
+}
 
 function resolveConsensusMinAuthors(settings) {
   const n = Number(settings?.consensusMinAuthors);
@@ -2172,79 +2193,113 @@ function resolveConsensusMinAuthors(settings) {
   return CONFIG.DEFAULT_CONSENSUS_MIN_AUTHORS;
 }
 
-function extractAuthorNameFromJinNangName(rawName) {
-  if (typeof rawName !== 'string') return '';
-  const name = rawName.trim();
-  if (!name || /^锦囊\s*\d+$/.test(name)) return '';
+/**
+ * 严格仅从有看投官方 API 字段 (Summary.detail.authorId / TradePage.list[].authorId) 解析作者身份，
+ * 绝不从锦囊名称猜测作者，也绝不把 jinNangId 当作独立作者。
+ */
+function resolveStrictAuthorIdentity(jinNang, jnCache) {
+  const jnId = String(jinNang?.id ?? '').trim();
+  const summary = jnCache?.summary || null;
+  const allTrades = (jnCache?.recentTrades?.length ? jnCache.recentTrades : jnCache?.trades) || [];
 
-  // 格式 A：「蔡玲玲的波段优选1号」
-  const deIdx = name.indexOf('的');
-  if (deIdx > 0 && deIdx <= 12) {
-    return name.slice(0, deIdx).trim();
+  let authorId =
+    normalizeAuthorId(jnCache?.authorId) ||
+    normalizeAuthorId(summary?.authorId) ||
+    normalizeAuthorId(jinNang?.authorId);
+
+  let authorName =
+    (typeof jnCache?.authorName === 'string' && jnCache.authorName.trim()) ||
+    (typeof summary?.authorName === 'string' && summary.authorName.trim()) ||
+    (typeof jinNang?.authorName === 'string' && jinNang.authorName.trim()) ||
+    '';
+
+  if (!authorId || !authorName) {
+    for (const t of allTrades) {
+      if (!t) continue;
+      if (!authorId) authorId = normalizeAuthorId(t.authorId);
+      if (!authorName && typeof t.authorName === 'string' && t.authorName.trim()) {
+        authorName = t.authorName.trim();
+      }
+      if (authorId && authorName) break;
+    }
   }
 
-  // 格式 B：「蔡玲玲 1」「江琪 2」（预置短作者名 + 空格 + 序号，避免误把「波段优选1号」等策略名当成人名）
-  const shortAuthorMatch = name.match(/^([\u4e00-\u9fa5A-Za-z]{2,4})\s+\d+$/);
-  if (shortAuthorMatch && shortAuthorMatch[1] && !/^锦囊$/.test(shortAuthorMatch[1])) {
-    return shortAuthorMatch[1].trim();
+  if (!authorId) {
+    return null;
   }
-  return '';
+
+  return {
+    authorKey: `id:${authorId}`,
+    authorId,
+    authorName: authorName || `投顾 #${authorId}`,
+    jinNangName: jinNang?.name || `锦囊 ${jnId}`,
+  };
 }
 
-function buildAuthorIdentityMap(jinNangList, cache) {
-  const rawByJinNang = new Map();
-  const nameToAuthorId = new Map();
-
+function collectJinNangsMissingAuthorId(jinNangList, cache, { ignoreCooldown = false } = {}) {
+  const now = Date.now();
+  const missing = [];
   for (const jinNang of (jinNangList || [])) {
     const jnId = String(jinNang?.id ?? '').trim();
     if (!jnId) continue;
     const jnCache = cache?.[jnId];
-    const summary = jnCache?.summary || null;
-    const allTrades = (jnCache?.recentTrades?.length ? jnCache.recentTrades : jnCache?.trades) || [];
+    // 仅对已有持仓快照（如从旧版本升级的存量缓存）但尚无官方 authorId 的锦囊做静默回填
+    if (!jnCache || !(Number(jnCache.positionsFetchedAt) > 0)) continue;
+    if (resolveStrictAuthorIdentity(jinNang, jnCache)) continue;
+    if (!ignoreCooldown) {
+      const lastTry = authorBackfillAttemptAt.get(jnId) || 0;
+      if (now - lastTry < CONFIG.HEAL_RETRY_COOLDOWN_MS) continue;
+    }
+    missing.push(jnId);
+  }
+  return missing;
+}
 
-    let authorId = summary?.authorId ? String(summary.authorId).trim() : '';
-    let authorName = summary?.authorName ? String(summary.authorName).trim() : '';
+function scheduleAuthorMetaBackfill(jinNangIds) {
+  if (isAuthorBackfillInFlight || !Array.isArray(jinNangIds) || jinNangIds.length === 0) return;
+  isAuthorBackfillInFlight = true;
 
-    if (!authorId || !authorName) {
-      for (const t of allTrades) {
-        if (!t) continue;
-        if (!authorId && t.authorId) authorId = String(t.authorId).trim();
-        if (!authorName && t.authorName) authorName = String(t.authorName).trim();
-        if (authorId && authorName) break;
+  const now = Date.now();
+  for (const id of jinNangIds) {
+    authorBackfillAttemptAt.set(String(id), now);
+  }
+
+  (async () => {
+    try {
+      const yktToken = await getSavedYktToken();
+      let backfilledAny = false;
+
+      for (const rawId of jinNangIds) {
+        const jnId = String(rawId).trim();
+        if (!jnId) continue;
+        const res = await fetchYktApi('/JinNang/Data/Summary', { jinNangId: jnId }, { yktToken });
+        if (res.ok) {
+          await enqueueInterceptedData('Summary', jnId, res.data);
+          backfilledAny = true;
+        }
       }
+
+      if (backfilledAny) {
+        await reconcileConsensusAndNotify();
+      }
+    } catch (e) {
+      console.warn('[AuthorBackfill] 后台回填官方 authorId 异常:', e);
+    } finally {
+      isAuthorBackfillInFlight = false;
     }
+  })();
+}
 
-    if (!authorName) {
-      authorName = extractAuthorNameFromJinNangName(jinNang?.name || '');
-    }
-
-    if (authorId && authorName && !nameToAuthorId.has(authorName)) {
-      nameToAuthorId.set(authorName, authorId);
-    }
-
-    rawByJinNang.set(jnId, {
-      authorId,
-      authorName,
-      jinNangName: jinNang?.name || `锦囊 ${jnId}`,
-    });
-  }
-
+function buildAuthorIdentityMap(jinNangList, cache) {
   const resolved = new Map();
-  for (const [jnId, info] of rawByJinNang.entries()) {
-    const unifiedId = info.authorId || (info.authorName ? nameToAuthorId.get(info.authorName) || '' : '');
-    const displayName = info.authorName || info.jinNangName || `锦囊 ${jnId}`;
-    const authorKey = unifiedId
-      ? `id:${unifiedId}`
-      : (info.authorName ? `name:${info.authorName}` : `jn:${jnId}`);
-
-    resolved.set(jnId, {
-      authorKey,
-      authorId: unifiedId,
-      authorName: displayName,
-      jinNangName: info.jinNangName,
-    });
+  for (const jinNang of (jinNangList || [])) {
+    const jnId = String(jinNang?.id ?? '').trim();
+    if (!jnId) continue;
+    const identity = resolveStrictAuthorIdentity(jinNang, cache?.[jnId]);
+    if (identity) {
+      resolved.set(jnId, identity);
+    }
   }
-
   return resolved;
 }
 
@@ -2295,12 +2350,9 @@ function collectActiveHoldersByStock(jinNangList, cache) {
     const positions = jnCache?.positions;
     if (!Array.isArray(positions) || positions.length === 0) continue;
 
-    const author = authorMap.get(jnId) || {
-      authorKey: `jn:${jnId}`,
-      authorId: '',
-      authorName: jinNang?.name || `锦囊 ${jnId}`,
-      jinNangName: jinNang?.name || `锦囊 ${jnId}`,
-    };
+    const author = authorMap.get(jnId);
+    // 无官方 authorId 的锦囊绝不猜名或伪造身份，待 Summary 回填 authorId 后再纳入共识
+    if (!author) continue;
 
     for (const pos of positions) {
       if (!pos || pos.isCleared || (Number(pos.weight) || 0) <= 0) continue;
@@ -2521,6 +2573,7 @@ function buildConsensusSnapshot(consensusList, prevStocks = {}, minAuthors = CON
   }
   return {
     initialized: true,
+    authorIdentityMode: 'authorId',
     minAuthors,
     stocks,
     updatedAt: now,
@@ -2621,6 +2674,7 @@ async function dispatchConsensusAlerts(events) {
 async function reconcileConsensusAndNotify({ silent = false } = {}) {
   const pendingEvents = [];
   let stateChanged = false;
+  let missingForBackfill = [];
 
   await withStorageLock(async () => {
     const data = await chrome.storage.local.get(['settings', 'jinNangList', 'jinNangCache', 'consensusState']);
@@ -2636,14 +2690,24 @@ async function reconcileConsensusAndNotify({ silent = false } = {}) {
       return;
     }
 
+    const missingAuthorIds = collectJinNangsMissingAuthorId(jinNangList, cache, { ignoreCooldown: true });
+    if (missingAuthorIds.length > 0) {
+      missingForBackfill = collectJinNangsMissingAuthorId(jinNangList, cache);
+      // 尚未回填完官方 authorId 前，避免用残缺作者集合建立错误基线或误发「退出共识」提醒
+      if (!prevState?.initialized) {
+        return;
+      }
+    }
+
     const now = Date.now();
     const currentList = computeConsensusHoldings(jinNangList, cache, minAuthors, prevStocks);
     const nextState = buildConsensusSnapshot(currentList, prevStocks, minAuthors, now);
 
-    // 首次建基线、阈值调整或显式静默模式：只保存快照，不触发误报通知
+    // 首次建基线、身份标识升级迁移、阈值调整或显式静默模式：只保存快照，不触发误报通知
     const shouldDiffAndAlert = Boolean(
       !silent &&
       prevState?.initialized &&
+      prevState.authorIdentityMode === 'authorId' &&
       prevState.minAuthors === minAuthors
     );
 
@@ -2694,11 +2758,13 @@ async function reconcileConsensusAndNotify({ silent = false } = {}) {
 
     const prevSig = JSON.stringify({
       initialized: Boolean(prevState?.initialized),
+      authorIdentityMode: prevState?.authorIdentityMode || '',
       minAuthors: prevState?.minAuthors,
       stocks: prevStocks,
     });
     const nextSig = JSON.stringify({
       initialized: nextState.initialized,
+      authorIdentityMode: nextState.authorIdentityMode,
       minAuthors: nextState.minAuthors,
       stocks: nextState.stocks,
     });
@@ -2709,6 +2775,9 @@ async function reconcileConsensusAndNotify({ silent = false } = {}) {
     }
   });
 
+  if (missingForBackfill.length > 0) {
+    scheduleAuthorMetaBackfill(missingForBackfill);
+  }
   if (pendingEvents.length > 0) {
     await dispatchConsensusAlerts(pendingEvents);
   }
@@ -3009,6 +3078,20 @@ async function handleInterceptedData(dataType, jinNangId, data) {
         }
       }
 
+      if (parsedTrades.authorId) {
+        entry.authorId = parsedTrades.authorId;
+        if (jinNang.authorId !== parsedTrades.authorId) {
+          jinNang.authorId = parsedTrades.authorId;
+          patch.jinNangList = jinNangList;
+        }
+      }
+      if (parsedTrades.authorName) {
+        entry.authorName = parsedTrades.authorName;
+        if (jinNang.authorName !== parsedTrades.authorName) {
+          jinNang.authorName = parsedTrades.authorName;
+          patch.jinNangList = jinNangList;
+        }
+      }
       if (parsedTrades.name && parsedTrades.name !== jinNang.name) {
         jinNang.name = parsedTrades.name;
         patch.jinNangList = jinNangList;
@@ -3060,6 +3143,20 @@ async function handleInterceptedData(dataType, jinNangId, data) {
       entry.summary = parsedSummary;
       entry.fetchedAt = now;
       entry.summaryFetchedAt = now;
+      if (parsedSummary.authorId) {
+        entry.authorId = parsedSummary.authorId;
+        if (jinNang.authorId !== parsedSummary.authorId) {
+          jinNang.authorId = parsedSummary.authorId;
+          patch.jinNangList = jinNangList;
+        }
+      }
+      if (parsedSummary.authorName) {
+        entry.authorName = parsedSummary.authorName;
+        if (jinNang.authorName !== parsedSummary.authorName) {
+          jinNang.authorName = parsedSummary.authorName;
+          patch.jinNangList = jinNangList;
+        }
+      }
       // 针对尚未产生交易记录的新锦囊，用 Summary 中的作者名+锦囊名补全占位名称
       if (parsedSummary.fullName && (!jinNang.name || jinNang.name === `锦囊 ${jnId}`)) {
         jinNang.name = parsedSummary.fullName;
@@ -3304,6 +3401,12 @@ async function getAllData() {
     seedUncachedJinNangs(jinNangList, cache, data.settings);
   }
 
+  // 若旧版本缓存存在持仓但缺少官方 authorId，后台静默回填一次 Summary 以确保按人去重 100% 准确
+  const missingAuthorIds = collectJinNangsMissingAuthorId(jinNangList, cache);
+  if (missingAuthorIds.length > 0) {
+    scheduleAuthorMetaBackfill(missingAuthorIds);
+  }
+
   // 立即返回本地快照保证侧边栏毫秒级首屏渲染；若存在残缺缓存则在后台异步自愈并推送更新
   const symbolsToHeal = collectSymbolsNeedingHeal(cache, jinNangList);
   if (symbolsToHeal.length > 0) {
@@ -3504,6 +3607,7 @@ async function removeJinNang(jinNangId) {
   refreshQueue.queue = refreshQueue.queue.filter(id => String(id) !== normalizedId);
   refreshQueue.forcedIds.delete(normalizedId);
   initialSeedAttempted.delete(normalizedId);
+  authorBackfillAttemptAt.delete(normalizedId);
   apiWarningByJinNang.delete(normalizedId);
   quoteWarningByJinNang.delete(normalizedId);
 
