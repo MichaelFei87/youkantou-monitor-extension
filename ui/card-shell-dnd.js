@@ -104,11 +104,6 @@
       '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" d="M6.25 3.75h6v6M12 4L5.25 10.75"></path>' +
     '</svg>';
 
-  const COLLAPSE_CHEVRON_SVG =
-    '<svg class="ykt-collapse-chevron" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">' +
-      '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>' +
-    '</svg>';
-
   const DELETE_ICON_SVG =
     '<svg fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">' +
       '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.85" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path>' +
@@ -212,14 +207,6 @@
     return `点击打开有看投原网页 (ID: ${jnId}${syncPart})`;
   }
 
-  function getRefreshIconSvg(isRefreshing) {
-    return (
-      `<svg class="ykt-refresh-icon${isRefreshing ? ' spin' : ''}" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">` +
-        '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>' +
-      '</svg>'
-    );
-  }
-
   function renderDeleteControlHtml(safeId, confirming) {
     if (confirming) {
       return `<button type="button" class="ykt-confirm-delete-btn" data-id="${safeId}" title="再次点击确认移除监控">确认移除</button>`;
@@ -228,7 +215,6 @@
   }
 
   function renderHeaderPositionStat(posInfo, positions) {
-    const u = getUtils();
     const hasExplicitEmpty =
       posInfo.activeCount === 0 &&
       ((Array.isArray(positions) && positions.length > 0) || posInfo.display === '0.0%');
@@ -237,24 +223,29 @@
       return '';
     }
 
-    const tier = typeof u.getPositionHeatTier === 'function'
-      ? u.getPositionHeatTier(posInfo.pct)
-      : { key: 'empty', pct: 0, roundedPct: 0, label: '空仓' };
-
-    const pctCss = `${tier.roundedPct.toFixed(1)}%`;
-    const isZero = tier.key === 'empty';
-    const pctText = isZero ? '空仓' : posInfo.display;
+    const u = getUtils();
+    const rawPct = Number(posInfo.pct);
+    const clampedPct = Number.isFinite(rawPct) && rawPct > 0 ? Math.min(100, rawPct) : 0;
+    const roundedPct = Math.round(clampedPct * 10) / 10;
+    const pctCss = `${roundedPct.toFixed(1)}%`;
+    const pctText = typeof u.formatPositionLabel === 'function'
+      ? u.formatPositionLabel(roundedPct, posInfo.display)
+      : (roundedPct < 2 ? '空仓' : (roundedPct >= 45 && roundedPct <= 55 ? '半仓' : (roundedPct > 99 ? '满仓' : posInfo.display)));
+    const isZero = roundedPct <= 0;
+    const isSemanticLabel = pctText === '空仓' || pctText === '半仓' || pctText === '满仓';
     const countHtml = posInfo.activeCount > 0
       ? `<span class="ykt-pos-count">${posInfo.activeCount}只</span>`
       : '';
-    const tooltip = posInfo.activeCount > 0
-      ? `持仓 ${posInfo.activeCount} 只 · 总仓位 ${posInfo.display}（${tier.label}）`
-      : (isZero ? '当前空仓 (0.0%)' : `总仓位 ${posInfo.display}（${tier.label}）`);
+    const tooltip = isZero
+      ? '当前空仓 (0.0%)'
+      : (posInfo.activeCount > 0
+        ? `持仓 ${posInfo.activeCount} 只 · ${isSemanticLabel ? `${pctText} (${posInfo.display})` : `总仓位 ${posInfo.display}`}`
+        : (isSemanticLabel ? `${pctText} (${posInfo.display})` : `总仓位 ${posInfo.display}`));
 
     return (
-      `<span class="ykt-header-pos-stat is-heat-${escapeHtml(tier.key)}" title="${escapeHtml(tooltip)}">` +
+      `<span class="ykt-header-pos-stat" title="${escapeHtml(tooltip)}">` +
         countHtml +
-        `<span class="ykt-pos-slider" style="--pos-pct: ${escapeHtml(pctCss)}" role="meter" aria-label="总仓位" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${tier.roundedPct}">` +
+        `<span class="ykt-pos-slider" style="--pos-pct: ${escapeHtml(pctCss)}" role="meter" aria-label="总仓位" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${roundedPct}">` +
           '<span class="ykt-pos-slider-track"><span class="ykt-pos-slider-fill"></span></span>' +
           '<span class="ykt-pos-slider-thumb"></span>' +
         '</span>' +
@@ -282,6 +273,10 @@
 
     if (YKT_UI.tradesPanel && typeof YKT_UI.tradesPanel.renderTradesHeaderTrigger === 'function') {
       parts.push(YKT_UI.tradesPanel.renderTradesHeaderTrigger(todayTrades, recentTrades));
+    }
+
+    if (YKT_UI.summaryPanel && typeof YKT_UI.summaryPanel.renderYtdHeaderPill === 'function') {
+      parts.push(YKT_UI.summaryPanel.renderYtdHeaderPill(summary));
     }
 
     const posStatHtml = renderHeaderPositionStat(posInfo, positions);
@@ -342,8 +337,6 @@
               '</h3>' +
             '</div>' +
             '<div class="ykt-jinnang-actions">' +
-              `<button type="button" class="ykt-icon-btn refresh-btn${isRefreshing ? ' is-spinning' : ''}" data-id="${safeId}" title="刷新此锦囊" aria-label="刷新此锦囊">${getRefreshIconSvg(isRefreshing)}</button>` +
-              `<button type="button" class="ykt-icon-btn collapse-btn${isCollapsed ? ' is-collapsed' : ''}" data-id="${safeId}" title="折叠/展开" aria-expanded="${!isCollapsed}" aria-label="折叠/展开">${COLLAPSE_CHEVRON_SVG}</button>` +
               `<span class="ykt-delete-slot" data-id="${safeId}">${renderDeleteControlHtml(safeId, isConfirming)}</span>` +
             '</div>' +
           '</div>' +
@@ -417,30 +410,13 @@
       }
     }
 
-    // 3. 单卡刷新按钮与旋转图标
-    const refreshBtn = cardEl.querySelector('.refresh-btn');
-    if (refreshBtn) {
-      refreshBtn.classList.toggle('is-spinning', isRefreshing);
-      const refreshSvg = refreshBtn.querySelector('svg');
-      if (refreshSvg) {
-        refreshSvg.classList.toggle('spin', isRefreshing);
-      }
-    }
-
-    // 4. 折叠按钮状态与内容区显隐
-    const collapseBtn = cardEl.querySelector('.collapse-btn');
-    if (collapseBtn) {
-      collapseBtn.classList.toggle('is-collapsed', isCollapsed);
-      collapseBtn.setAttribute('aria-expanded', String(!isCollapsed));
-      collapseBtn.title = '折叠/展开';
-    }
-
+    // 3. 内容区显隐
     const contentEl = cardEl.querySelector('.ykt-jinnang-content');
     if (contentEl) {
       contentEl.classList.toggle('expanded', !isCollapsed);
     }
 
-    // 5. 删除确认状态（保留 .ykt-jinnang-content 不受影响）
+    // 4. 删除确认状态（保留 .ykt-jinnang-content 不受影响）
     updateDeleteSlotInCard(cardEl, safeId, isConfirming);
   }
 
@@ -599,6 +575,12 @@
       return true;
     }
 
+    // 只读“今年以来收益”信息胶囊：不可点击，不触发卡片折叠
+    if (el.closest('.ykt-ytd-pill')) {
+      e?.stopPropagation?.();
+      return true;
+    }
+
     // 1. 锦囊名称 -> 打开有看投原网页
     const titleLink = el.closest('.jinnang-title-link');
     if (titleLink) {
@@ -609,17 +591,7 @@
       return true;
     }
 
-    // 2. 单卡片立即刷新
-    const refreshBtn = el.closest('.refresh-btn');
-    if (refreshBtn) {
-      e?.preventDefault?.();
-      e?.stopPropagation?.();
-      const jnId = getJinNangIdFromEl(refreshBtn);
-      if (jnId) callbacks.onRefreshSingle?.(jnId);
-      return true;
-    }
-
-    // 3a. 行内二次确认移除 -> 执行真正删除
+    // 2a. 行内二次确认移除 -> 执行真正删除
     const confirmDeleteBtn = el.closest('.ykt-confirm-delete-btn');
     if (confirmDeleteBtn) {
       e?.preventDefault?.();
@@ -630,7 +602,7 @@
       return true;
     }
 
-    // 3b. 首次点击删除图标 -> 进入 3 秒行内“确认移除”态
+    // 2b. 首次点击删除图标 -> 进入 3 秒行内“确认移除”态
     const deleteBtn = el.closest('.delete-btn');
     if (deleteBtn) {
       e?.preventDefault?.();
@@ -641,18 +613,7 @@
       return true;
     }
 
-    // 4. 折叠/展开按钮
-    const collapseBtn = el.closest('.collapse-btn');
-    if (collapseBtn) {
-      e?.preventDefault?.();
-      e?.stopPropagation?.();
-      const cardEl = collapseBtn.closest('.jinnang-section');
-      const jnId = getJinNangIdFromEl(collapseBtn, cardEl);
-      if (jnId) callbacks.onToggleCollapse?.(cardEl, jnId);
-      return true;
-    }
-
-    // 5. 点击卡片头部空白区域（排除把手与右侧操作按钮组） -> 切换折叠
+    // 3. 点击卡片头部空白区域（排除把手与右侧操作按钮组） -> 切换折叠
     const headerEl = el.closest('.ykt-jinnang-header');
     if (headerEl && !el.closest('.ykt-jinnang-actions')) {
       e?.stopPropagation?.();

@@ -42,9 +42,11 @@ const apiWarningByJinNang = new Map();
 const quoteWarningByJinNang = new Map();
 const healAttemptAt = new Map();
 const authorBackfillAttemptAt = new Map();
+const ytdBackfillAttemptAt = new Map();
 const initialSeedAttempted = new Set();
 let isHealingInFlight = false;
 let isAuthorBackfillInFlight = false;
+let isYtdBackfillInFlight = false;
 let cachedYktToken = null;
 let yktClockOffsetMs = 0;
 let yktClockOffsetLoaded = false;
@@ -490,13 +492,19 @@ async function refreshSingleJinNang(jinNangId, jinNangName) {
   console.log('[Refresh] 开始后台直连刷新锦囊:', jnId, jinNangName);
 
   const yktToken = await getSavedYktToken();
-  const [summaryRes, repoRes, tradeRes] = await Promise.all([
+  const { startYmd } = getBeijingYearInfo();
+  const [summaryRes, repoRes, tradeRes, yieldRes] = await Promise.all([
     fetchYktApi('/JinNang/Data/Summary', { jinNangId: jnId }, { yktToken }),
     fetchYktApi('/JinNang/Data/RepoList', { jinNangId: jnId }, { yktToken }),
     fetchYktApi(
       '/JinNang/Data/TradePage',
       { jinNangId: jnId, Filter: 1, direction: 0 },
       { extraHeaders: { 'Ykt-ViewState': '' }, yktToken }
+    ),
+    fetchYktApi(
+      '/JinNang/Data/Yieldlist',
+      { jinNangId: jnId, range: startYmd, type: 1, pageSize: 1000 },
+      { yktToken }
     ),
   ]);
 
@@ -517,6 +525,12 @@ async function refreshSingleJinNang(jinNangId, jinNangName) {
     enqueueInterceptedData('TradePage', jnId, tradeRes.data);
   } else {
     failures.push(`TradePage: ${tradeRes.error}`);
+  }
+
+  if (yieldRes.ok) {
+    enqueueInterceptedData('Yieldlist', jnId, yieldRes.data);
+  } else {
+    failures.push(`Yieldlist: ${yieldRes.error}`);
   }
 
   if (!repoRes.ok || !tradeRes.ok) {
@@ -601,6 +615,10 @@ chrome.runtime.onInstalled.addListener(async () => {
       const missingAuthorIds = collectJinNangsMissingAuthorId(list, cache);
       if (missingAuthorIds.length > 0) {
         scheduleAuthorMetaBackfill(missingAuthorIds);
+      }
+      const missingYtdIds = collectJinNangsMissingYtdYield(list, cache);
+      if (missingYtdIds.length > 0) {
+        scheduleYtdYieldBackfill(missingYtdIds);
       }
     }
   } catch (e) {
@@ -929,7 +947,7 @@ function parseSummary(data) {
     dayYield: d.dayYield || '0%',           // 今日收益
     weekYield: d.weekYeild || '0%',         // 本周收益（API拼写是Yeild）
     monthYield: d.monthYeild || '0%',       // 本月收益
-    yearYield: d.yearYeild || '0%',         // 今年收益
+    yearYield: d.yearYeild || '0%',         // 近一年收益（API拼写是Yeild）
     totalYield: d.totalYeild || '0%',       // 总收益
     
     // 其他指标
@@ -945,6 +963,47 @@ function parseSummary(data) {
     tags: (d.tags || []).map(t => t.text),
   };
   return result;
+}
+
+function getBeijingYearInfo(nowMs = Date.now()) {
+  const beijingDate = new Date(nowMs + 8 * 3600 * 1000);
+  const year = beijingDate.getUTCFullYear();
+  return {
+    year,
+    startYmd: year * 10000 + 101,
+  };
+}
+
+function formatYmdDate(rawDate) {
+  const str = String(rawDate ?? '').trim();
+  if (/^\d{8}$/.test(str)) {
+    return `${str.slice(0, 4)}-${str.slice(4, 6)}-${str.slice(6, 8)}`;
+  }
+  return '';
+}
+
+function parseYieldListYtd(data, year) {
+  const items = data?.detail?.items;
+  if (!Array.isArray(items) || items.length === 0) {
+    return null;
+  }
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const item = items[i];
+    const rawGl = item?.glYield;
+    if (rawGl === null || rawGl === undefined || (typeof rawGl === 'string' && !rawGl.trim())) {
+      continue;
+    }
+    const gl = Number(rawGl);
+    if (Number.isFinite(gl)) {
+      const pct = gl / 100;
+      return {
+        ytdYield: `${pct.toFixed(2)}%`,
+        ytdYear: year,
+        ytdTradeDate: formatYmdDate(item?.tradeDate),
+      };
+    }
+  }
+  return null;
 }
 
 function isUnmaskedValue(val) {
@@ -2311,6 +2370,87 @@ function scheduleAuthorMetaBackfill(jinNangIds) {
   })();
 }
 
+function collectJinNangsMissingYtdYield(jinNangList, cache, { ignoreCooldown = false } = {}) {
+  const now = Date.now();
+  const { year: currentYear } = getBeijingYearInfo(now);
+  const missing = [];
+
+  for (const jinNang of (jinNangList || [])) {
+    const jnId = String(jinNang?.id ?? '').trim();
+    if (!jnId) continue;
+    // 正在刷新或已排队的锦囊本身会并发拉取 Yieldlist，无需重复触发回填
+    if (
+      String(refreshQueue.currentJinNangId ?? '') === jnId ||
+      refreshQueue.queue.some(id => String(id) === jnId)
+    ) {
+      continue;
+    }
+    const jnCache = cache?.[jnId];
+    const hasCachedData = Boolean(
+      jnCache && (jnCache.summary || jnCache.fetchedAt > 0 || hasCachedPositionsSnapshot(jnCache))
+    );
+    if (!hasCachedData) continue;
+
+    const hasCurrentYearYtd = Boolean(
+      jnCache.summary &&
+      typeof jnCache.summary.ytdYield === 'string' &&
+      jnCache.summary.ytdYield.trim() &&
+      Number(jnCache.summary.ytdYear) === currentYear
+    );
+    if (hasCurrentYearYtd) continue;
+
+    if (!ignoreCooldown) {
+      const lastTry = ytdBackfillAttemptAt.get(jnId) || 0;
+      if (now - lastTry < CONFIG.HEAL_RETRY_COOLDOWN_MS) continue;
+    }
+    missing.push(jnId);
+  }
+  return missing;
+}
+
+function scheduleYtdYieldBackfill(jinNangIds) {
+  if (isYtdBackfillInFlight || !Array.isArray(jinNangIds) || jinNangIds.length === 0) return;
+  isYtdBackfillInFlight = true;
+
+  const now = Date.now();
+  const { startYmd } = getBeijingYearInfo(now);
+  if (ytdBackfillAttemptAt.size > CONFIG.MAX_STOCK_META_ENTRIES) {
+    ytdBackfillAttemptAt.clear();
+  }
+  for (const id of jinNangIds) {
+    ytdBackfillAttemptAt.set(String(id), now);
+  }
+
+  (async () => {
+    try {
+      const yktToken = await getSavedYktToken();
+      let backfilledAny = false;
+
+      for (const rawId of jinNangIds) {
+        const jnId = String(rawId).trim();
+        if (!jnId) continue;
+        const res = await fetchYktApi(
+          '/JinNang/Data/Yieldlist',
+          { jinNangId: jnId, range: startYmd, type: 1, pageSize: 1000 },
+          { yktToken }
+        );
+        if (res.ok) {
+          await enqueueInterceptedData('Yieldlist', jnId, res.data);
+          backfilledAny = true;
+        }
+      }
+
+      if (backfilledAny) {
+        notifyDataUpdated();
+      }
+    } catch (e) {
+      console.warn('[YtdBackfill] 后台回填今年以来收益异常:', e);
+    } finally {
+      isYtdBackfillInFlight = false;
+    }
+  })();
+}
+
 function buildAuthorIdentityMap(jinNangList, cache) {
   const resolved = new Map();
   for (const jinNang of (jinNangList || [])) {
@@ -3000,6 +3140,7 @@ async function handleInterceptedData(dataType, jinNangId, data) {
   let parsedRepo = null;
   let parsedTrades = null;
   let parsedSummary = null;
+  let parsedYieldList = null;
 
   if (dataType === 'RepoList') {
     parsedRepo = await parseRepoList(data);
@@ -3012,6 +3153,9 @@ async function handleInterceptedData(dataType, jinNangId, data) {
     parsedTrades = await parseTradePage(data, jnId);
   } else if (dataType === 'Summary') {
     parsedSummary = parseSummary(data);
+  } else if (dataType === 'Yieldlist') {
+    const { year: currentYear } = getBeijingYearInfo();
+    parsedYieldList = parseYieldListYtd(data, currentYear);
   } else {
     return;
   }
@@ -3163,6 +3307,19 @@ async function handleInterceptedData(dataType, jinNangId, data) {
       entry.notifiedTradeIds = notifiedList.slice(-CONFIG.MAX_NOTIFIED_TRADE_IDS);
       entry.lastCheckTime = now;
     } else if (parsedSummary) {
+      const { year: currentYear } = getBeijingYearInfo(now);
+      const prevSummary = entry.summary && typeof entry.summary === 'object' ? entry.summary : null;
+      // 保留并发拉取到的当年 YTD 收益，避免 Summary 后到达覆盖 Yieldlist 结果
+      if (
+        prevSummary &&
+        typeof prevSummary.ytdYield === 'string' &&
+        prevSummary.ytdYield.trim() &&
+        Number(prevSummary.ytdYear) === currentYear
+      ) {
+        parsedSummary.ytdYield = prevSummary.ytdYield;
+        parsedSummary.ytdYear = prevSummary.ytdYear;
+        parsedSummary.ytdTradeDate = prevSummary.ytdTradeDate || '';
+      }
       entry.summary = parsedSummary;
       entry.fetchedAt = now;
       entry.summaryFetchedAt = now;
@@ -3195,6 +3352,18 @@ async function handleInterceptedData(dataType, jinNangId, data) {
         entry.trades = entry.recentTrades.filter(t => (t.tradeTime || 0) >= todayStart);
       }
       console.log('更新账户概览:', jnId);
+    } else if (parsedYieldList) {
+      const prevSummary = entry.summary && typeof entry.summary === 'object' ? entry.summary : {};
+      entry.summary = {
+        ...prevSummary,
+        ytdYield: parsedYieldList.ytdYield,
+        ytdYear: parsedYieldList.ytdYear,
+        ytdTradeDate: parsedYieldList.ytdTradeDate || '',
+      };
+      entry.ytdFetchedAt = now;
+      console.log('更新今年以来收益:', jnId, parsedYieldList.ytdYield);
+    } else {
+      return;
     }
 
     if (costMutated) {
@@ -3430,6 +3599,12 @@ async function getAllData() {
     scheduleAuthorMetaBackfill(missingAuthorIds);
   }
 
+  // 若旧版本缓存或跨年后缺少当年「今年以来收益」，后台静默回填一次 Yieldlist
+  const missingYtdIds = collectJinNangsMissingYtdYield(jinNangList, cache);
+  if (missingYtdIds.length > 0) {
+    scheduleYtdYieldBackfill(missingYtdIds);
+  }
+
   // 立即返回本地快照保证侧边栏毫秒级首屏渲染；若存在残缺缓存则在后台异步自愈并推送更新
   const symbolsToHeal = collectSymbolsNeedingHeal(cache, jinNangList);
   if (symbolsToHeal.length > 0) {
@@ -3437,6 +3612,7 @@ async function getAllData() {
   }
 
   const todayStart = getTodayStartTimestamp();
+  const { year: currentBeijingYear } = getBeijingYearInfo();
   const positions = {};
   const todayTrades = {};
   const recentTrades = {};
@@ -3522,7 +3698,15 @@ async function getAllData() {
       positions[jnId] = mappedPositions;
       todayTrades[jnId] = filteredToday;
       recentTrades[jnId] = allRecent;
-      summaries[jnId] = summary;
+      if (summary && summary.ytdYear && Number(summary.ytdYear) !== currentBeijingYear) {
+        const sanitizedSummary = { ...summary };
+        delete sanitizedSummary.ytdYield;
+        delete sanitizedSummary.ytdYear;
+        delete sanitizedSummary.ytdTradeDate;
+        summaries[jnId] = sanitizedSummary;
+      } else {
+        summaries[jnId] = summary;
+      }
       fetchedAtMap[jnId] = jinNangCache.fetchedAt || null;
     }
   }
@@ -3631,6 +3815,7 @@ async function removeJinNang(jinNangId) {
   refreshQueue.forcedIds.delete(normalizedId);
   initialSeedAttempted.delete(normalizedId);
   authorBackfillAttemptAt.delete(normalizedId);
+  ytdBackfillAttemptAt.delete(normalizedId);
   apiWarningByJinNang.delete(normalizedId);
   quoteWarningByJinNang.delete(normalizedId);
 

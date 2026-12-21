@@ -149,10 +149,13 @@
     const assetDisplay = formattedAsset === '--' ? '--' : `¥${formattedAsset}`;
     const posInfo = resolvePositionInfo(s, ctx, hasSummary);
     const u = getUtils();
-    const posTier = typeof u.getPositionHeatTier === 'function'
-      ? u.getPositionHeatTier(posInfo.pct)
-      : { key: 'empty', pct: 0, roundedPct: 0, label: '空仓' };
-    const posPctCss = `${posTier.roundedPct.toFixed(1)}%`;
+    const rawPosPct = Number(posInfo.pct);
+    const clampedPosRaw = Number.isFinite(rawPosPct) && rawPosPct > 0 ? Math.min(100, rawPosPct) : 0;
+    const clampedPosPct = Math.round(clampedPosRaw * 10) / 10;
+    const posPctCss = `${clampedPosPct.toFixed(1)}%`;
+    const posDisplayText = typeof u.formatPositionLabel === 'function'
+      ? u.formatPositionLabel(clampedPosRaw, posInfo.display)
+      : posInfo.display;
     const introText = typeof s.intro === 'string' ? s.intro.trim() : '';
 
     const validTags = Array.isArray(s.tags)
@@ -207,10 +210,10 @@
             <span class="ykt-kpi-label">总资产</span>
           </div>
           <div class="ykt-kpi-value is-money">${escapeHtml(assetDisplay)}</div>
-          <div class="ykt-kpi-pos is-heat-${escapeHtml(posTier.key)}" title="总仓位 ${escapeHtml(posInfo.display)}（${escapeHtml(posTier.label)}）">
+          <div class="ykt-kpi-pos" title="总仓位 ${escapeHtml(posInfo.display)}">
             <div class="ykt-kpi-pos-row">
               <span class="ykt-kpi-pos-label">仓位</span>
-              <span class="ykt-kpi-pos-val">${escapeHtml(posInfo.display)}</span>
+              <span class="ykt-kpi-pos-val">${escapeHtml(posDisplayText)}</span>
             </div>
             <span class="ykt-pos-slider is-compact" style="--pos-pct: ${escapeHtml(posPctCss)}" aria-hidden="true">
               <span class="ykt-pos-slider-track"><span class="ykt-pos-slider-fill"></span></span>
@@ -258,8 +261,31 @@
     );
   }
 
+  /**
+   * 卡片头部只读“今年以来收益”信息胶囊（不可点击）
+   */
+  function renderYtdHeaderPill(summary) {
+    const { escapeHtml, parseSignedPercent } = getUtils();
+    const s = summary && typeof summary === 'object' ? summary : {};
+    const ytdParsed = parseSignedPercent(s.ytdYield);
+    const dateSuffix = typeof s.ytdTradeDate === 'string' && s.ytdTradeDate.trim()
+      ? `（截至 ${s.ytdTradeDate.trim()}）`
+      : '';
+    const tooltip = ytdParsed.display !== '--'
+      ? `今年以来收益 ${ytdParsed.display}${dateSuffix}`
+      : '今年以来收益同步中';
+
+    return (
+      `<span class="ykt-ytd-pill is-${ytdParsed.state} ${ytdParsed.className}" title="${escapeHtml(tooltip)}" aria-label="今年以来收益 ${escapeHtml(ytdParsed.display)}">` +
+        `<span class="ykt-ytd-pill-label">今年</span>` +
+        `<span class="ykt-ytd-pill-val">${escapeHtml(ytdParsed.display)}</span>` +
+      `</span>`
+    );
+  }
+
   YKT_UI.summaryPanel = {
     renderOverviewHeaderTrigger,
+    renderYtdHeaderPill,
     renderOverviewPopoverInner,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

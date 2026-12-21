@@ -1,11 +1,6 @@
 /* ============================================
-   有看投锦囊监控 - 锦囊卡片外壳、高密折叠雷达条与拖拽排序样式
+   有看投锦囊监控 - 锦囊卡片外壳、主题色仓位滑块与拖拽排序样式
    ============================================ */
-
-@keyframes yktCardSpin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
 
 @keyframes yktConfirmPop {
   from { opacity: 0; transform: scale(0.92); }
@@ -216,8 +211,8 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px 5px;
-  padding-left: 4px;
+  gap: 3px 4px;
+  padding-left: 2px;
   min-width: 0;
   font-variant-numeric: tabular-nums;
 }
@@ -227,64 +222,15 @@
 }
 
 /* ============================================
-   仓位热力图 Slider 配色令牌与紧凑滑块组件（完全避开 A 股红绿涨跌色）
-   0% 空仓(灰) | <30% 轻仓(冰青) | 30%-50% 中轻仓(钴蓝) | 50%-80% 中高仓(琥珀) | 80%-99% 重仓(炽橙) | >=99% 满仓(绛紫)
+   仓位 Slider 指示器（统一跟随用户所选主题色，不按比例变色）
    ============================================ */
-
-.is-heat-empty {
-  --ykt-heat-track: #e2e8f0;
-  --ykt-heat-fill: #cbd5e1;
-  --ykt-heat-thumb: #94a3b8;
-  --ykt-heat-text: #94a3b8;
-  --ykt-heat-glow: transparent;
-}
-
-.is-heat-cold {
-  --ykt-heat-track: #cffafe;
-  --ykt-heat-fill: linear-gradient(90deg, #22d3ee 0%, #0891b2 100%);
-  --ykt-heat-thumb: #0891b2;
-  --ykt-heat-text: #0e7490;
-  --ykt-heat-glow: rgba(8, 145, 178, 0.2);
-}
-
-.is-heat-cool {
-  --ykt-heat-track: #dbeafe;
-  --ykt-heat-fill: linear-gradient(90deg, #60a5fa 0%, #2563eb 100%);
-  --ykt-heat-thumb: #2563eb;
-  --ykt-heat-text: #1d4ed8;
-  --ykt-heat-glow: rgba(37, 99, 235, 0.2);
-}
-
-.is-heat-warm {
-  --ykt-heat-track: #fef3c7;
-  --ykt-heat-fill: linear-gradient(90deg, #fbbf24 0%, #d97706 100%);
-  --ykt-heat-thumb: #d97706;
-  --ykt-heat-text: #b45309;
-  --ykt-heat-glow: rgba(217, 119, 6, 0.22);
-}
-
-.is-heat-hot {
-  --ykt-heat-track: #ffedd5;
-  --ykt-heat-fill: linear-gradient(90deg, #fb923c 0%, #ea580c 100%);
-  --ykt-heat-thumb: #ea580c;
-  --ykt-heat-text: #c2410c;
-  --ykt-heat-glow: rgba(234, 88, 12, 0.24);
-}
-
-.is-heat-full {
-  --ykt-heat-track: #f3e8ff;
-  --ykt-heat-fill: linear-gradient(90deg, #c084fc 0%, #9333ea 60%, #7e22ce 100%);
-  --ykt-heat-thumb: #7e22ce;
-  --ykt-heat-text: #7e22ce;
-  --ykt-heat-glow: rgba(126, 34, 206, 0.28);
-}
 
 .ykt-header-pos-stat {
   margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  font-size: 11px;
+  gap: 3px;
+  font-size: 10.5px;
   line-height: 1.25;
   white-space: nowrap;
   flex-shrink: 0;
@@ -292,7 +238,7 @@
 }
 
 .ykt-pos-count {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 500;
   color: #64748b;
 }
@@ -301,7 +247,7 @@
   position: relative;
   display: inline-flex;
   align-items: center;
-  width: 44px;
+  width: 42px;
   height: 12px;
   flex-shrink: 0;
 }
@@ -311,8 +257,8 @@
   width: 100%;
   height: 5px;
   border-radius: 9999px;
-  background: var(--ykt-heat-track, #e2e8f0);
-  box-shadow: inset 0 1px 1.5px rgba(15, 23, 42, 0.08);
+  background: var(--theme-border, #bfdbfe);
+  box-shadow: inset 0 1px 1.5px rgba(15, 23, 42, 0.06);
   overflow: hidden;
 }
 
@@ -321,7 +267,7 @@
   height: 100%;
   width: var(--pos-pct, 0%);
   border-radius: 9999px;
-  background: var(--ykt-heat-fill, #cbd5e1);
+  background: var(--theme-primary, #1a73e8);
   transition: width 0.28s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -332,21 +278,21 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--ykt-heat-thumb, #94a3b8);
+  background: var(--theme-primary, #1a73e8);
   border: 1.5px solid #ffffff;
-  box-shadow: 0 1px 2.5px rgba(15, 23, 42, 0.22), 0 0 0 1.5px var(--ykt-heat-glow, transparent);
+  box-shadow: 0 1px 2.5px rgba(15, 23, 42, 0.2), 0 0 0 1.5px var(--theme-btn-hover, rgba(26, 115, 232, 0.16));
   transform: translate(-50%, -50%);
   pointer-events: none;
   transition: left 0.28s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .ykt-pos-pct {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
-  color: var(--ykt-heat-text, #64748b);
-  min-width: 39px;
+  color: var(--theme-primary, #1a73e8);
+  min-width: 28px;
   text-align: right;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.025em;
 }
 
 .ykt-pos-slider.is-compact {
@@ -403,24 +349,6 @@
 .ykt-jinnang-actions .ykt-icon-btn svg {
   width: 13.5px;
   height: 13.5px;
-}
-
-/* 单卡片刷新旋转态 */
-.ykt-jinnang-actions .refresh-btn .spin,
-.ykt-jinnang-actions .refresh-btn.is-spinning svg {
-  animation: yktCardSpin 0.85s linear infinite;
-  color: #ea580c;
-}
-
-/* 折叠箭头平滑旋转 */
-.ykt-jinnang-actions .collapse-btn svg {
-  transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
-  transform: rotate(0deg);
-}
-
-.jinnang-section.is-collapsed .ykt-jinnang-actions .collapse-btn svg,
-.ykt-jinnang-actions .collapse-btn.is-collapsed svg {
-  transform: rotate(-90deg);
 }
 
 /* 行内安全移除确认胶囊 */

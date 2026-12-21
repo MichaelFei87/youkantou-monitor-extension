@@ -13,10 +13,10 @@
   appearance: none;
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 1.5px 7px;
+  gap: 2px;
+  padding: 1px 5.5px;
   border-radius: 9999px;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
   line-height: 1.3;
   font-variant-numeric: tabular-nums;
@@ -66,6 +66,41 @@
 .ykt-overview-trigger-wrap:hover .ykt-overview-pill,
 .ykt-overview-trigger-wrap:focus-within .ykt-overview-pill {
   box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+}
+
+/* 只读“今年以来收益”纯文本指标（无边框无底色、不可点击，与可点击胶囊清晰区分） */
+.ykt-ytd-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+  user-select: none;
+  white-space: nowrap;
+  border: none;
+  background: transparent;
+  color: #64748b;
+}
+
+.ykt-ytd-pill-label {
+  font-weight: 500;
+  opacity: 0.85;
+}
+
+.ykt-ytd-pill-val {
+  font-weight: 700;
+}
+
+.ykt-ytd-pill.is-profit {
+  color: #dc2626;
+}
+
+.ykt-ytd-pill.is-loss {
+  color: #15803d;
 }
 
 /* 悬浮概览面板（相对 .ykt-jinnang-header 水平铺满，绝不横向溢出） */
@@ -196,7 +231,7 @@
   font-size: 10px;
   font-weight: 700;
   line-height: 1.2;
-  color: var(--ykt-heat-text, #64748b);
+  color: var(--theme-primary, #1a73e8);
   white-space: nowrap;
 }
 

@@ -594,13 +594,10 @@ function handleJinNangListClick(e) {
     return;
   }
 
-  // 3. 卡片外壳交互（打开原网页、单卡刷新、行内两步确认移除、折叠与雷达条展开）
+  // 3. 卡片外壳交互（打开原网页、行内两步确认移除、点击头部折叠/展开）
   window.YKT_UI?.cardShell?.handleCardShellClick(target, e, appState, {
     onOpenJinNangPage: (jnId) => {
       openJinNangPage(jnId);
-    },
-    onRefreshSingle: async (jnId) => {
-      await sendMessageSafe({ type: 'REFRESH_SINGLE', jinNangId: String(jnId) });
     },
     onRemoveJinNang: async (jnId) => {
       await removeJinNangConfirmed(jnId);
