@@ -50,14 +50,17 @@
   function getProfitabilityLabel(pnlState) {
     if (pnlState === 'profit') return '盈利';
     if (pnlState === 'loss') return '亏损';
-    return '持平';
+    if (pnlState === 'flat') return '持平';
+    return '';
   }
 
   function buildProfitRatioSummary(stock) {
     const total = Number(stock?.authorCount) || 0;
     const prof = Number(stock?.profitAuthorCount) || 0;
     const loss = Number(stock?.lossAuthorCount) || 0;
-    if (total <= 0) return '';
+    const flat = Number(stock?.flatAuthorCount) || 0;
+    const knownTotal = prof + loss + flat;
+    if (total <= 0 || knownTotal <= 0) return '';
     if (prof === total) {
       return { text: '全员盈利', className: 'is-profit' };
     }
@@ -67,7 +70,6 @@
     const parts = [];
     if (prof > 0) parts.push(`${prof}盈`);
     if (loss > 0) parts.push(`${loss}亏`);
-    const flat = total - prof - loss;
     if (flat > 0) parts.push(`${flat}平`);
     return {
       text: parts.join(''),
@@ -80,7 +82,7 @@
     const authorName = String(holder?.authorName || '未知').trim();
     const costDisplay = formatPrice(holder?.costBasis, stockCode);
     const parsedPnl = parseSignedPercent(holder?.gainLoss, '--');
-    const state = holder?.pnlState || parsedPnl.state || 'flat';
+    const state = parsedPnl.valid ? (holder?.pnlState || parsedPnl.state || 'flat') : 'unknown';
     const stateLabel = getProfitabilityLabel(state);
     const jnCount = Number(holder?.jinNangCount) || 1;
     const jnNames = Array.isArray(holder?.jinNangNames) ? holder.jinNangNames.filter(Boolean) : [];
@@ -92,6 +94,10 @@
       ? `<span class="ykt-consensus-multi-jn" title="${escapeHtml(tooltip)}">${jnCount}锦囊</span>`
       : '';
 
+    const statePillHtml = stateLabel
+      ? `<span class="ykt-consensus-profit-pill is-${escapeHtml(state)}">${escapeHtml(stateLabel)}</span>`
+      : '';
+
     return (
       `<div class="ykt-consensus-holder-row" title="${escapeHtml(tooltip)}">` +
         '<span class="ykt-consensus-holder-name-wrap">' +
@@ -100,8 +106,8 @@
         '</span>' +
         `<span class="ykt-consensus-holder-cost"><span class="ykt-consensus-cost-label">成本</span> ${escapeHtml(costDisplay)}</span>` +
         '<span class="ykt-consensus-holder-pnl">' +
-          `<span class="ykt-consensus-profit-pill is-${escapeHtml(state)}">${escapeHtml(stateLabel)}</span>` +
-          `<span class="ykt-consensus-pnl-val is-${escapeHtml(state)}">${escapeHtml(parsedPnl.display)}</span>` +
+          statePillHtml +
+          `<span class="ykt-consensus-pnl-val is-${escapeHtml(state === 'unknown' ? 'flat' : state)}">${escapeHtml(parsedPnl.display)}</span>` +
         '</span>' +
       '</div>'
     );

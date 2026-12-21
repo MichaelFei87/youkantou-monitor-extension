@@ -593,9 +593,15 @@ chrome.runtime.onInstalled.addListener(async () => {
     if (isWithinTradingHours()) {
       await triggerFullRefresh({ force: false });
     } else {
-      // 新电脑或空缓存首次安装时（即使处于休市时段）静默拉取一次首屏数据，已有缓存则严格遵守休市守卫
+      // 新电脑或空缓存首次安装时（即使处于休市时段）静默拉取一次首屏数据；旧版升级缺少 authorId 时静默回填 Summary
       const data = await chrome.storage.local.get(['settings', 'jinNangList', 'jinNangCache']);
-      seedUncachedJinNangs(data.jinNangList || [], data.jinNangCache || {}, data.settings);
+      const list = data.jinNangList || [];
+      const cache = data.jinNangCache || {};
+      seedUncachedJinNangs(list, cache, data.settings);
+      const missingAuthorIds = collectJinNangsMissingAuthorId(list, cache);
+      if (missingAuthorIds.length > 0) {
+        scheduleAuthorMetaBackfill(missingAuthorIds);
+      }
     }
   } catch (e) {
     console.warn('[onInstalled] 执行异常:', e);
@@ -727,9 +733,12 @@ async function initializeStorage() {
 
     // 从旧版本升级时若本地已有持仓缓存且均已具备官方 authorId，静默建立初始共识快照基线；若缺少 authorId 则待后台自动回填 Summary 后再静默建基线
     const effectiveSettings = patch.settings || data.settings || {};
-    const hasExistingPositions = Object.values(effectiveCache).some(entry => (Number(entry?.positionsFetchedAt) || 0) > 0);
+    const hasExistingPositions = Object.values(effectiveCache).some(entry => hasCachedPositionsSnapshot(entry));
     const missingAuthorIds = collectJinNangsMissingAuthorId(normalizedList, effectiveCache, { ignoreCooldown: true });
-    if (!data.consensusState?.initialized && hasExistingPositions && missingAuthorIds.length === 0) {
+    const hasV2AuthorIdBaseline = Boolean(
+      data.consensusState?.initialized && data.consensusState.authorIdentityMode === 'authorId'
+    );
+    if (!hasV2AuthorIdBaseline && hasExistingPositions && missingAuthorIds.length === 0) {
       const minAuthors = resolveConsensusMinAuthors(effectiveSettings);
       const baseline = computeConsensusHoldings(normalizedList, effectiveCache, minAuthors);
       patch.consensusState = buildConsensusSnapshot(baseline, {}, minAuthors, Date.now());
@@ -2236,6 +2245,13 @@ function resolveStrictAuthorIdentity(jinNang, jnCache) {
   };
 }
 
+function hasCachedPositionsSnapshot(jnCache) {
+  if (!jnCache || typeof jnCache !== 'object') return false;
+  if (Number(jnCache.positionsFetchedAt) > 0) return true;
+  // 兼容旧版 v2.0.0 尚未写入 positionsFetchedAt 的存量缓存（仅有 fetchedAt + positions）
+  return Number(jnCache.fetchedAt) > 0 && Array.isArray(jnCache.positions) && jnCache.positions.length > 0;
+}
+
 function collectJinNangsMissingAuthorId(jinNangList, cache, { ignoreCooldown = false } = {}) {
   const now = Date.now();
   const missing = [];
@@ -2243,8 +2259,8 @@ function collectJinNangsMissingAuthorId(jinNangList, cache, { ignoreCooldown = f
     const jnId = String(jinNang?.id ?? '').trim();
     if (!jnId) continue;
     const jnCache = cache?.[jnId];
-    // 仅对已有持仓快照（如从旧版本升级的存量缓存）但尚无官方 authorId 的锦囊做静默回填
-    if (!jnCache || !(Number(jnCache.positionsFetchedAt) > 0)) continue;
+    // 仅对已有持仓快照（兼容 v2.0.0 与新版缓存）但尚无官方 authorId 的锦囊做静默回填
+    if (!hasCachedPositionsSnapshot(jnCache)) continue;
     if (resolveStrictAuthorIdentity(jinNang, jnCache)) continue;
     if (!ignoreCooldown) {
       const lastTry = authorBackfillAttemptAt.get(jnId) || 0;
@@ -2260,6 +2276,9 @@ function scheduleAuthorMetaBackfill(jinNangIds) {
   isAuthorBackfillInFlight = true;
 
   const now = Date.now();
+  if (authorBackfillAttemptAt.size > CONFIG.MAX_STOCK_META_ENTRIES) {
+    authorBackfillAttemptAt.clear();
+  }
   for (const id of jinNangIds) {
     authorBackfillAttemptAt.set(String(id), now);
   }
@@ -2279,8 +2298,10 @@ function scheduleAuthorMetaBackfill(jinNangIds) {
         }
       }
 
+      // 即使个别已失效锦囊回填失败，也在本轮回填结束后放行基线建立，避免长期阻塞
+      await reconcileConsensusAndNotify({ allowPartialBaseline: true });
       if (backfilledAny) {
-        await reconcileConsensusAndNotify();
+        notifyDataUpdated();
       }
     } catch (e) {
       console.warn('[AuthorBackfill] 后台回填官方 authorId 异常:', e);
@@ -2463,7 +2484,7 @@ function summarizeAuthorHoldings(authorEntry, stockCode, fallbackCurrentPrice) {
     gainLossNum = ((currentPrice - avgCost) / avgCost) * 100;
   }
 
-  let pnlState = 'flat';
+  let pnlState = 'unknown';
   let gainLoss = '--';
   if (gainLossNum !== null && Number.isFinite(gainLossNum)) {
     const rounded = Math.round(gainLossNum * 100) / 100;
@@ -2518,7 +2539,7 @@ function computeConsensusHoldings(jinNangList, cache, minAuthors = CONFIG.DEFAUL
     for (const a of authors) {
       if (a.pnlState === 'profit') profitAuthorCount += 1;
       else if (a.pnlState === 'loss') lossAuthorCount += 1;
-      else flatAuthorCount += 1;
+      else if (a.pnlState === 'flat') flatAuthorCount += 1;
       if (a.costBasis !== null && a.costBasis > 0) {
         costSum += a.costBasis;
         costCount += 1;
@@ -2671,7 +2692,7 @@ async function dispatchConsensusAlerts(events) {
   }
 }
 
-async function reconcileConsensusAndNotify({ silent = false } = {}) {
+async function reconcileConsensusAndNotify({ silent = false, allowPartialBaseline = false } = {}) {
   const pendingEvents = [];
   let stateChanged = false;
   let missingForBackfill = [];
@@ -2685,16 +2706,19 @@ async function reconcileConsensusAndNotify({ silent = false } = {}) {
     const prevStocks = (prevState && prevState.stocks && typeof prevState.stocks === 'object') ? prevState.stocks : {};
 
     const hasAnyPositionsSnapshot = jinNangList.length === 0 ||
-      jinNangList.some(jn => (Number(cache[String(jn.id)]?.positionsFetchedAt) || 0) > 0);
+      jinNangList.some(jn => hasCachedPositionsSnapshot(cache[String(jn.id)]));
     if (!hasAnyPositionsSnapshot) {
       return;
     }
 
+    const isAlreadyV2AuthorIdBaseline = Boolean(
+      prevState?.initialized && prevState.authorIdentityMode === 'authorId'
+    );
     const missingAuthorIds = collectJinNangsMissingAuthorId(jinNangList, cache, { ignoreCooldown: true });
     if (missingAuthorIds.length > 0) {
       missingForBackfill = collectJinNangsMissingAuthorId(jinNangList, cache);
-      // 尚未回填完官方 authorId 前，避免用残缺作者集合建立错误基线或误发「退出共识」提醒
-      if (!prevState?.initialized) {
+      // 尚未完成 authorId 基线初始化/迁移且尚未尝试回填前，暂不写入残缺基线，避免回填完成后误发全量提醒
+      if (!isAlreadyV2AuthorIdBaseline && !allowPartialBaseline) {
         return;
       }
     }
@@ -2706,8 +2730,7 @@ async function reconcileConsensusAndNotify({ silent = false } = {}) {
     // 首次建基线、身份标识升级迁移、阈值调整或显式静默模式：只保存快照，不触发误报通知
     const shouldDiffAndAlert = Boolean(
       !silent &&
-      prevState?.initialized &&
-      prevState.authorIdentityMode === 'authorId' &&
+      isAlreadyV2AuthorIdBaseline &&
       prevState.minAuthors === minAuthors
     );
 
