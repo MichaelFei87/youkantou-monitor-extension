@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "有看投锦囊监控",
   "description": "实时监控有看投锦囊调仓动态，自动推送交易通知",
-  "version": "2.1.2",
+  "version": "2.1.3",
   
   "permissions": [
     "sidePanel",

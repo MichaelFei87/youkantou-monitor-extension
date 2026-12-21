@@ -15,12 +15,12 @@
 /* 面板内通用细虚线空数据容器 */
 .ykt-empty-state {
   text-align: center;
-  padding: 14px 12px;
+  padding: 10px 10px;
   color: var(--ykt-text-muted, #94a3b8);
-  font-size: 12px;
-  line-height: 1.45;
+  font-size: 11.5px;
+  line-height: 1.4;
   background: var(--ykt-surface-subtle, #f8fafc);
-  border-radius: var(--ykt-radius-md, 9px);
+  border-radius: 8px;
   border: 1px dashed var(--ykt-border, #e2e8f0);
 }
 
