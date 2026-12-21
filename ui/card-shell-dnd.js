@@ -7,7 +7,6 @@
   const YKT_UI = (global.YKT_UI = global.YKT_UI || {});
 
   const DELETE_CONFIRM_TIMEOUT_MS = 3000;
-  const POPOVER_CLOSE_DELAY_MS = 220;
   const DRAG_THRESHOLD_PX = 4;
   const AUTO_SCROLL_EDGE_PX = 48;
   const AUTO_SCROLL_MAX_STEP_PX = 12;
@@ -17,33 +16,30 @@
   let pendingDeleteTimer = null;
   let suppressClickUntil = 0;
 
-  // 头部悬停/锁定浮层状态管理（解决跨间隙移入消失无法滚轮浏览的问题）
+  // 头部详情浮层状态管理（点击弹出，点击右上角 × / 外部区域 / Esc 关闭）
   let activePopoverWrap = null;
-  let popoverCloseTimer = null;
-
-  function clearPopoverCloseTimer() {
-    if (popoverCloseTimer) {
-      clearTimeout(popoverCloseTimer);
-      popoverCloseTimer = null;
-    }
-  }
 
   function ensureActivePopoverConnected() {
     if (activePopoverWrap && activePopoverWrap.isConnected === false) {
-      clearPopoverCloseTimer();
       activePopoverWrap = null;
     }
   }
 
-  function closeActivePopover({ force = false } = {}) {
+  function setTriggerExpanded(wrapEl, expanded) {
+    const triggerBtn = wrapEl?.querySelector?.('.ykt-overview-pill, .ykt-trades-pill');
+    if (triggerBtn && typeof triggerBtn.setAttribute === 'function') {
+      triggerBtn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    }
+  }
+
+  function closeActivePopover() {
     ensureActivePopoverConnected();
-    clearPopoverCloseTimer();
     if (!activePopoverWrap) return;
-    if (!force && activePopoverWrap.classList?.contains('is-pinned')) return;
 
     const prevWrap = activePopoverWrap;
     activePopoverWrap = null;
-    prevWrap.classList?.remove('is-open', 'is-pinned', 'pop-upward');
+    prevWrap.classList?.remove('is-open', 'pop-upward');
+    setTriggerExpanded(prevWrap, false);
     const cardEl = prevWrap.closest?.('.jinnang-section');
     if (cardEl && !cardEl.querySelector('.ykt-overview-trigger-wrap.is-open, .ykt-trades-trigger-wrap.is-open')) {
       cardEl.classList.remove('has-open-popover');
@@ -70,15 +66,15 @@
     wrapEl.classList.toggle('pop-upward', shouldFlipUp);
   }
 
-  function openPopoverWrap(wrapEl, { pin = false } = {}) {
+  function openPopoverWrap(wrapEl) {
     ensureActivePopoverConnected();
     if (!wrapEl) return;
-    clearPopoverCloseTimer();
 
     if (activePopoverWrap && activePopoverWrap !== wrapEl) {
       const prevWrap = activePopoverWrap;
       activePopoverWrap = null;
-      prevWrap.classList?.remove('is-open', 'is-pinned', 'pop-upward');
+      prevWrap.classList?.remove('is-open', 'pop-upward');
+      setTriggerExpanded(prevWrap, false);
       const prevCard = prevWrap.closest?.('.jinnang-section');
       if (prevCard) prevCard.classList.remove('has-open-popover');
     }
@@ -86,26 +82,11 @@
     applyPopoverDirection(wrapEl);
     activePopoverWrap = wrapEl;
     wrapEl.classList.add('is-open');
-    if (pin) {
-      wrapEl.classList.add('is-pinned');
-    }
+    setTriggerExpanded(wrapEl, true);
     const cardEl = wrapEl.closest?.('.jinnang-section');
     if (cardEl) {
       cardEl.classList.add('has-open-popover');
     }
-  }
-
-  function scheduleClosePopover(wrapEl) {
-    if (!wrapEl || wrapEl !== activePopoverWrap) return;
-    if (wrapEl.classList?.contains('is-pinned')) return;
-
-    clearPopoverCloseTimer();
-    popoverCloseTimer = setTimeout(() => {
-      popoverCloseTimer = null;
-      if (activePopoverWrap === wrapEl && !wrapEl.classList?.contains('is-pinned')) {
-        closeActivePopover({ force: true });
-      }
-    }, POPOVER_CLOSE_DELAY_MS);
   }
 
   const GRIP_ICON_SVG =
@@ -408,17 +389,13 @@
       }
     }
 
-    // 2. 展开态头部概览悬停胶囊与调仓悬停胶囊（后台刷新时无损保留已打开浮层与滚动条位置）
+    // 2. 展开态头部概览胶囊与调仓胶囊（后台刷新时无损保留已打开浮层与滚动条位置）
     const headerMetaEl = cardEl.querySelector('.ykt-card-header-meta');
     if (headerMetaEl) {
       const nextMetaHtml = renderHeaderMetaInner(summary, positions, todayTrades, recentTrades);
       if (headerMetaEl.innerHTML !== nextMetaHtml) {
         const openOverview = headerMetaEl.querySelector('.ykt-overview-trigger-wrap.is-open');
         const openTrades = headerMetaEl.querySelector('.ykt-trades-trigger-wrap.is-open');
-        const wasPinned = Boolean(
-          (openOverview && openOverview.classList.contains('is-pinned')) ||
-          (openTrades && openTrades.classList.contains('is-pinned'))
-        );
         const prevTradesList = headerMetaEl.querySelector('.ykt-trades-popover-list');
         const savedScrollTop = prevTradesList ? prevTradesList.scrollTop : 0;
 
@@ -426,11 +403,11 @@
 
         if (openOverview) {
           const nextWrap = headerMetaEl.querySelector('.ykt-overview-trigger-wrap');
-          if (nextWrap) openPopoverWrap(nextWrap, { pin: wasPinned });
+          if (nextWrap) openPopoverWrap(nextWrap);
         } else if (openTrades) {
           const nextWrap = headerMetaEl.querySelector('.ykt-trades-trigger-wrap');
           if (nextWrap) {
-            openPopoverWrap(nextWrap, { pin: wasPinned });
+            openPopoverWrap(nextWrap);
             const nextList = nextWrap.querySelector('.ykt-trades-popover-list');
             if (nextList && savedScrollTop > 0) {
               nextList.scrollTop = savedScrollTop;
@@ -583,17 +560,35 @@
       return true;
     }
 
-    // 悬停概览/调仓胶囊：点击胶囊可锁定/解锁常驻浮层，点击浮层空白区域不触发卡片折叠
+    // 详情浮层右上角关闭按钮
+    const closePopoverBtn = el.closest('.ykt-popover-close-btn');
+    if (closePopoverBtn) {
+      e?.preventDefault?.();
+      e?.stopPropagation?.();
+      const wrapEl = closePopoverBtn.closest('.ykt-overview-trigger-wrap, .ykt-trades-trigger-wrap');
+      closeActivePopover();
+      if (wrapEl && wrapEl.classList?.contains('is-open')) {
+        wrapEl.classList.remove('is-open', 'pop-upward');
+        setTriggerExpanded(wrapEl, false);
+        const cardEl = wrapEl.closest('.jinnang-section');
+        if (cardEl && !cardEl.querySelector('.ykt-overview-trigger-wrap.is-open, .ykt-trades-trigger-wrap.is-open')) {
+          cardEl.classList.remove('has-open-popover');
+        }
+      }
+      return true;
+    }
+
+    // 概览/调仓胶囊：点击弹出或收起详情浮层，点击浮层内部空白区域不触发卡片折叠
     const triggerBtn = el.closest('.ykt-overview-pill, .ykt-trades-pill');
     if (triggerBtn) {
       e?.preventDefault?.();
       e?.stopPropagation?.();
       const wrapEl = triggerBtn.closest('.ykt-overview-trigger-wrap, .ykt-trades-trigger-wrap');
       if (wrapEl) {
-        if (wrapEl.classList.contains('is-pinned')) {
-          closeActivePopover({ force: true });
+        if (wrapEl.classList.contains('is-open')) {
+          closeActivePopover();
         } else {
-          openPopoverWrap(wrapEl, { pin: true });
+          openPopoverWrap(wrapEl);
         }
       }
       return true;
@@ -811,6 +806,7 @@
     function activatePointerDrag(e) {
       if (!dragState || dragState.active) return;
 
+      closeActivePopover();
       cancelPendingDelete(null, true);
       win.getSelection?.()?.removeAllRanges?.();
 
@@ -1130,51 +1126,24 @@
       }
     }
 
-    // 悬停意图控制：鼠标从胶囊移向下方浮层时保留 220ms 缓冲，进入浮层后持续保持打开以便顺滑滚轮翻阅
-    function onPopoverMouseOver(e) {
-      if (dragState?.active) return;
-      ensureActivePopoverConnected();
-      const rawTarget = e.target;
-      const el = rawTarget && typeof rawTarget.closest === 'function' ? rawTarget : rawTarget?.parentElement;
-      const wrap = el?.closest?.('.ykt-overview-trigger-wrap, .ykt-trades-trigger-wrap');
-      if (!wrap || !listContainerEl.contains(wrap)) return;
-
-      if (activePopoverWrap && activePopoverWrap.classList?.contains('is-pinned') && activePopoverWrap !== wrap) {
-        return;
-      }
-      openPopoverWrap(wrap, { pin: false });
-    }
-
-    function onPopoverMouseOut(e) {
-      const rawTarget = e.target;
-      const el = rawTarget && typeof rawTarget.closest === 'function' ? rawTarget : rawTarget?.parentElement;
-      const wrap = el?.closest?.('.ykt-overview-trigger-wrap, .ykt-trades-trigger-wrap');
-      if (!wrap || wrap !== activePopoverWrap) return;
-
-      const related = e.relatedTarget;
-      if (related && wrap.contains(related)) return;
-      scheduleClosePopover(wrap);
-    }
-
+    // 点击外部区域或按 Esc 关闭已打开的详情浮层
     function onDocPointerDown(e) {
       if (!activePopoverWrap) return;
       const target = e.target;
       if (target && !activePopoverWrap.contains(target)) {
-        closeActivePopover({ force: true });
+        closeActivePopover();
       }
     }
 
     function onDocKeyDown(e) {
       if (e.key === 'Escape' && activePopoverWrap) {
-        closeActivePopover({ force: true });
+        closeActivePopover();
       }
     }
 
     listContainerEl.addEventListener('pointerdown', onPointerDown);
     listContainerEl.addEventListener('keydown', onKeyDown);
     listContainerEl.addEventListener('focusout', onFocusOut);
-    listContainerEl.addEventListener('mouseover', onPopoverMouseOver);
-    listContainerEl.addEventListener('mouseout', onPopoverMouseOut);
     doc?.addEventListener?.('pointerdown', onDocPointerDown);
     doc?.addEventListener?.('keydown', onDocKeyDown);
     win?.addEventListener?.('blur', onWindowBlur);
@@ -1188,12 +1157,10 @@
         if (kbGrabState) {
           exitKeyboardGrab({ cancelled: true });
         }
-        closeActivePopover({ force: true });
+        closeActivePopover();
         listContainerEl.removeEventListener('pointerdown', onPointerDown);
         listContainerEl.removeEventListener('keydown', onKeyDown);
         listContainerEl.removeEventListener('focusout', onFocusOut);
-        listContainerEl.removeEventListener('mouseover', onPopoverMouseOver);
-        listContainerEl.removeEventListener('mouseout', onPopoverMouseOut);
         doc?.removeEventListener?.('pointerdown', onDocPointerDown);
         doc?.removeEventListener?.('keydown', onDocKeyDown);
         win?.removeEventListener?.('blur', onWindowBlur);

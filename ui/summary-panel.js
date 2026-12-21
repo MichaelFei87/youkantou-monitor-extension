@@ -5,6 +5,12 @@
 (function (global) {
   const YKT_UI = (global.YKT_UI = global.YKT_UI || {});
 
+  const MINI_CHEVRON_SVG =
+    '<svg class="ykt-pill-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5"></path></svg>';
+
+  const CLOSE_ICON_SVG =
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"></path></svg>';
+
   function getUtils() {
     if (!YKT_UI.utils) {
       throw new Error('[YKT_UI.summaryPanel] Missing window.YKT_UI.utils');
@@ -175,8 +181,11 @@
 
     return `
       <div class="ykt-overview-popover-head">
-        <span class="ykt-overview-popover-title">账户概览</span>
-        ${tagsHtml}
+        <div class="ykt-overview-popover-head-left">
+          <span class="ykt-overview-popover-title">账户概览</span>
+          ${tagsHtml}
+        </div>
+        <button type="button" class="ykt-popover-close-btn" title="关闭" aria-label="关闭账户概览">${CLOSE_ICON_SVG}</button>
       </div>
       ${introLineHtml}
       <div class="ykt-summary-hero-grid">
@@ -228,11 +237,8 @@
     `;
   }
 
-  const MINI_CHEVRON_SVG =
-    '<svg class="ykt-pill-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5"></path></svg>';
-
   /**
-   * 挂载在锦囊卡片头部的紧凑概览胶囊，默认零占位，Hover/Click 展开完整概览浮层
+   * 挂载在锦囊卡片头部的紧凑概览胶囊，点击展开/收起完整概览浮层
    */
   function renderOverviewHeaderTrigger(summary, context = {}) {
     const { escapeHtml, parseSignedPercent } = getUtils();
@@ -242,12 +248,12 @@
 
     return (
       `<div class="ykt-overview-trigger-wrap">` +
-        `<button type="button" class="ykt-overview-pill is-${dayParsed.state} ${dayParsed.className}" aria-label="查看账户概览">` +
+        `<button type="button" class="ykt-overview-pill is-${dayParsed.state} ${dayParsed.className}" aria-haspopup="dialog" aria-expanded="false" aria-label="点击查看账户概览">` +
           `<span class="ykt-overview-pill-label">今日</span>` +
           `<span class="ykt-overview-pill-val">${escapeHtml(dayParsed.display)}</span>` +
           MINI_CHEVRON_SVG +
         `</button>` +
-        `<div class="ykt-overview-popover" role="tooltip">${popoverInner}</div>` +
+        `<div class="ykt-overview-popover" role="dialog" aria-label="账户概览">${popoverInner}</div>` +
       `</div>`
     );
   }

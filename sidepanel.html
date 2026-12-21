@@ -6,6 +6,7 @@
   <title>有看投锦囊监控</title>
   <link rel="stylesheet" href="tailwind.css">
   <link rel="stylesheet" href="styles/tokens-topbar.css">
+  <link rel="stylesheet" href="styles/consensus-panel.css">
   <link rel="stylesheet" href="styles/card-shell-dnd.css">
   <link rel="stylesheet" href="styles/summary-panel.css">
   <link rel="stylesheet" href="styles/positions-panel.css">
@@ -30,6 +31,9 @@
         <p>在上方输入锦囊 ID / 页面链接，或在浏览锦囊页时一键添加</p>
       </div>
 
+      <!-- 多投顾共识持仓列表（当个股被至少 2 位不同作者同时持有时自动展示） -->
+      <section id="consensusRoot" class="ykt-consensus-root hidden" aria-label="多投顾共识持仓"></section>
+
       <!-- 锦囊卡片列表 -->
       <div id="jinNangList"></div>
     </main>
@@ -37,6 +41,7 @@
 
   <script src="ui/utils.js"></script>
   <script src="ui/topbar.js"></script>
+  <script src="ui/consensus-panel.js"></script>
   <script src="ui/card-shell-dnd.js"></script>
   <script src="ui/summary-panel.js"></script>
   <script src="ui/positions-panel.js"></script>

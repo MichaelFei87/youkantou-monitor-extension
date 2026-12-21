@@ -1,7 +1,7 @@
 /* ============================================
-   有看投锦囊监控 - 悬停式统一调仓时间线浮层与卡片样式
+   有看投锦囊监控 - 点击式统一调仓时间线浮层与卡片样式
    (styles/trades-panel.css)
-   今日与历史合并展示，重点高亮今日交易，Hover 即看、点击跳雪球
+   今日与历史合并展示，重点高亮今日交易，点击弹出、右上角 × 关闭、点击单笔跳雪球
    ============================================ */
 
 .ykt-trades-trigger-wrap {
@@ -114,16 +114,6 @@
   cursor: default;
 }
 
-/* 透明悬停桥（完整覆盖头部内边距空隙，确保移入浮层滚轮浏览不断触） */
-.ykt-trades-popover::before {
-  content: '';
-  position: absolute;
-  top: -22px;
-  left: 0;
-  right: 0;
-  height: 22px;
-}
-
 /* 靠近视口底沿时自动向上展开，杜绝底部截断 */
 .ykt-trades-trigger-wrap.pop-upward .ykt-trades-popover {
   top: auto;
@@ -131,20 +121,14 @@
   transform: translateY(4px);
 }
 
-.ykt-trades-trigger-wrap.pop-upward .ykt-trades-popover::before {
-  top: 100%;
-  height: 22px;
-}
-
-.ykt-trades-trigger-wrap.is-open .ykt-trades-popover,
-.ykt-trades-pill:focus-visible + .ykt-trades-popover {
+.ykt-trades-trigger-wrap.is-open .ykt-trades-popover {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
   transform: translateY(0);
 }
 
-.ykt-trades-trigger-wrap.is-pinned .ykt-trades-pill {
+.ykt-trades-trigger-wrap.is-open .ykt-trades-pill {
   box-shadow: 0 0 0 2px var(--theme-btn-bg, rgba(26, 115, 232, 0.16));
 }
 
@@ -164,6 +148,13 @@
   flex-wrap: wrap;
   gap: 5px;
   min-width: 0;
+}
+
+.ykt-trades-popover-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
 .ykt-trades-popover-title {

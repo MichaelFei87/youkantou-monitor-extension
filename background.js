@@ -22,6 +22,7 @@ const CONFIG = {
   MIN_ALARM_INTERVAL: 0.5,
   DEFAULT_POLL_INTERVAL: 1,
   DEFAULT_THEME: 'blue',
+  DEFAULT_CONSENSUS_MIN_AUTHORS: 2, // 至少 2 位不同作者同时持有即纳入共识列表
   QUOTE_TIMEOUT: 5000,
   MAX_STOCK_META_ENTRIES: 500,
   MAX_RECENT_TRADES: 100,
@@ -168,6 +169,7 @@ async function processRefreshQueue() {
     refreshQueue.currentJinNangId = null;
     notifyRefreshStatus(null, false);
   }
+  await reconcileConsensusAndNotify();
   await syncServerHealthFromMap();
   console.log('[Queue] 队列处理完成');
 }
@@ -666,6 +668,7 @@ async function initializeStorage() {
       'jinNangCache',
       'costBasisCache',
       'unreadTradeAlerts',
+      'consensusState',
       'lastCheckTime',
     ]);
     const patch = {};
@@ -685,8 +688,10 @@ async function initializeStorage() {
 
     const validIds = new Set(normalizedList.map(jn => String(jn.id)));
     const rawCache = (data.jinNangCache && typeof data.jinNangCache === 'object') ? data.jinNangCache : null;
+    let effectiveCache = rawCache || {};
     if (!rawCache) {
       patch.jinNangCache = {};
+      effectiveCache = {};
     } else {
       let cachePruned = false;
       const cleanedCache = { ...rawCache };
@@ -696,7 +701,10 @@ async function initializeStorage() {
           cachePruned = true;
         }
       }
-      if (cachePruned) patch.jinNangCache = cleanedCache;
+      if (cachePruned) {
+        patch.jinNangCache = cleanedCache;
+        effectiveCache = cleanedCache;
+      }
     }
 
     if (data.costBasisCache && typeof data.costBasisCache === 'object') {
@@ -708,11 +716,20 @@ async function initializeStorage() {
 
     if (Array.isArray(data.unreadTradeAlerts)) {
       const cleanedAlerts = data.unreadTradeAlerts.filter(
-        a => a && validIds.has(String(a.jinNangId)) && (Number(a.tradeTime) || 0) >= todayStart
+        a => a && (a.alertKind === 'consensus' || validIds.has(String(a.jinNangId))) && (Number(a.tradeTime) || 0) >= todayStart
       );
       if (cleanedAlerts.length !== data.unreadTradeAlerts.length) {
         patch.unreadTradeAlerts = cleanedAlerts;
       }
+    }
+
+    // 从旧版本升级时若本地已有持仓缓存，静默建立初始共识快照基线，避免首次唤醒误发全量「新晋共识」提醒
+    const effectiveSettings = patch.settings || data.settings || {};
+    const hasExistingPositions = Object.values(effectiveCache).some(entry => (Number(entry?.positionsFetchedAt) || 0) > 0);
+    if (!data.consensusState?.initialized && hasExistingPositions) {
+      const minAuthors = resolveConsensusMinAuthors(effectiveSettings);
+      const baseline = computeConsensusHoldings(normalizedList, effectiveCache, minAuthors);
+      patch.consensusState = buildConsensusSnapshot(baseline, {}, minAuthors, Date.now());
     }
 
     if (Object.keys(patch).length > 0) {
@@ -872,12 +889,16 @@ function parseSummary(data) {
   }
   
   const d = detail;
+  const authorId = d.authorId !== undefined && d.authorId !== null && String(d.authorId).trim() !== ''
+    ? String(d.authorId).trim()
+    : '';
   const authorName = typeof d.authorName === 'string' ? d.authorName.trim() : '';
   const jinNangName = typeof d.jinNangName === 'string' ? d.jinNangName.trim() : '';
   const fullName = authorName && jinNangName ? `${authorName}的${jinNangName}` : jinNangName;
   const result = {
     // 基本信息
     name: jinNangName,
+    authorId,
     authorName,
     fullName,
     intro: d.jinNangIntro || '',
@@ -1659,6 +1680,9 @@ async function parseTradePage(data, jinNangId) {
       beforeScale: apiBeforeScale ?? 0,
       afterScale: apiAfterScale ?? 0,
       pl: item.plScale || null,
+      authorId: item.authorId !== undefined && item.authorId !== null && String(item.authorId).trim() !== ''
+        ? String(item.authorId).trim()
+        : '',
       authorName: item.authorName,
       title: item.title,
     };
@@ -2136,12 +2160,572 @@ async function dispatchTradeAlerts(pendingNotifications) {
   }
 }
 
+// ============================================
+// 多投顾共识持仓计算（按「不同的人」去重）与变动提醒
+// ============================================
+
+function resolveConsensusMinAuthors(settings) {
+  const n = Number(settings?.consensusMinAuthors);
+  if (Number.isInteger(n) && n >= 2 && n <= 10) {
+    return n;
+  }
+  return CONFIG.DEFAULT_CONSENSUS_MIN_AUTHORS;
+}
+
+function extractAuthorNameFromJinNangName(rawName) {
+  if (typeof rawName !== 'string') return '';
+  const name = rawName.trim();
+  if (!name || /^锦囊\s*\d+$/.test(name)) return '';
+
+  // 格式 A：「蔡玲玲的波段优选1号」
+  const deIdx = name.indexOf('的');
+  if (deIdx > 0 && deIdx <= 12) {
+    return name.slice(0, deIdx).trim();
+  }
+
+  // 格式 B：「蔡玲玲 1」「江琪 2」（预置短作者名 + 空格 + 序号，避免误把「波段优选1号」等策略名当成人名）
+  const shortAuthorMatch = name.match(/^([\u4e00-\u9fa5A-Za-z]{2,4})\s+\d+$/);
+  if (shortAuthorMatch && shortAuthorMatch[1] && !/^锦囊$/.test(shortAuthorMatch[1])) {
+    return shortAuthorMatch[1].trim();
+  }
+  return '';
+}
+
+function buildAuthorIdentityMap(jinNangList, cache) {
+  const rawByJinNang = new Map();
+  const nameToAuthorId = new Map();
+
+  for (const jinNang of (jinNangList || [])) {
+    const jnId = String(jinNang?.id ?? '').trim();
+    if (!jnId) continue;
+    const jnCache = cache?.[jnId];
+    const summary = jnCache?.summary || null;
+    const allTrades = (jnCache?.recentTrades?.length ? jnCache.recentTrades : jnCache?.trades) || [];
+
+    let authorId = summary?.authorId ? String(summary.authorId).trim() : '';
+    let authorName = summary?.authorName ? String(summary.authorName).trim() : '';
+
+    if (!authorId || !authorName) {
+      for (const t of allTrades) {
+        if (!t) continue;
+        if (!authorId && t.authorId) authorId = String(t.authorId).trim();
+        if (!authorName && t.authorName) authorName = String(t.authorName).trim();
+        if (authorId && authorName) break;
+      }
+    }
+
+    if (!authorName) {
+      authorName = extractAuthorNameFromJinNangName(jinNang?.name || '');
+    }
+
+    if (authorId && authorName && !nameToAuthorId.has(authorName)) {
+      nameToAuthorId.set(authorName, authorId);
+    }
+
+    rawByJinNang.set(jnId, {
+      authorId,
+      authorName,
+      jinNangName: jinNang?.name || `锦囊 ${jnId}`,
+    });
+  }
+
+  const resolved = new Map();
+  for (const [jnId, info] of rawByJinNang.entries()) {
+    const unifiedId = info.authorId || (info.authorName ? nameToAuthorId.get(info.authorName) || '' : '');
+    const displayName = info.authorName || info.jinNangName || `锦囊 ${jnId}`;
+    const authorKey = unifiedId
+      ? `id:${unifiedId}`
+      : (info.authorName ? `name:${info.authorName}` : `jn:${jnId}`);
+
+    resolved.set(jnId, {
+      authorKey,
+      authorId: unifiedId,
+      authorName: displayName,
+      jinNangName: info.jinNangName,
+    });
+  }
+
+  return resolved;
+}
+
+function resolveEffectivePositionCost(pos) {
+  let cost = Number(pos?.costBasis);
+  cost = Number.isFinite(cost) && cost > 0 ? cost : null;
+  const currentPrice = Number(pos?.currentPrice);
+  const parsedGain = parsePercentValue(pos?.gainLoss);
+
+  if (
+    !pos?.hasExactCostBasis &&
+    Number.isFinite(currentPrice) &&
+    currentPrice > 0 &&
+    cost !== null &&
+    parsedGain !== null &&
+    parsedGain !== 0 &&
+    (currentPrice - cost) * parsedGain < 0
+  ) {
+    cost = calculateCostBasis(currentPrice, pos.gainLoss, {
+      stockCode: pos.stockCode,
+      priceHint: currentPrice,
+    }) ?? cost;
+  }
+
+  if (cost === null && Number.isFinite(currentPrice) && currentPrice > 0 && parsedGain !== null) {
+    cost = calculateCostBasis(currentPrice, pos.gainLoss, {
+      stockCode: pos.stockCode,
+      priceHint: currentPrice,
+    });
+  }
+  return cost;
+}
+
+function roundPriceForSecurity(price, stockCode) {
+  if (!Number.isFinite(price) || price <= 0) return null;
+  const factor = isThreeDecimalSecurity(stockCode, '', null) ? 1000 : 100;
+  return Math.round(price * factor) / factor;
+}
+
+function collectActiveHoldersByStock(jinNangList, cache) {
+  const authorMap = buildAuthorIdentityMap(jinNangList, cache);
+  const byStock = new Map();
+
+  for (const jinNang of (jinNangList || [])) {
+    const jnId = String(jinNang?.id ?? '').trim();
+    if (!jnId) continue;
+    const jnCache = cache?.[jnId];
+    const positions = jnCache?.positions;
+    if (!Array.isArray(positions) || positions.length === 0) continue;
+
+    const author = authorMap.get(jnId) || {
+      authorKey: `jn:${jnId}`,
+      authorId: '',
+      authorName: jinNang?.name || `锦囊 ${jnId}`,
+      jinNangName: jinNang?.name || `锦囊 ${jnId}`,
+    };
+
+    for (const pos of positions) {
+      if (!pos || pos.isCleared || (Number(pos.weight) || 0) <= 0) continue;
+      const shortCode = normalizeStockCode(pos.stockCode || pos.stockId);
+      if (!shortCode) continue;
+
+      let stockBucket = byStock.get(shortCode);
+      if (!stockBucket) {
+        stockBucket = {
+          shortCode,
+          stockCode: pos.stockCode || formatFullStockCode(shortCode, pos.stockId),
+          stockName: isUnmaskedValue(pos.stockName) ? pos.stockName.trim() : '未知',
+          industry: isUnmaskedValue(pos.industry) ? pos.industry.trim() : '',
+          currentPrice: Number(pos.currentPrice) > 0 ? Number(pos.currentPrice) : null,
+          dayChange: pos.dayChange || null,
+          authorsMap: new Map(),
+        };
+        byStock.set(shortCode, stockBucket);
+      } else {
+        if (!isUnmaskedValue(stockBucket.stockName) && isUnmaskedValue(pos.stockName)) {
+          stockBucket.stockName = pos.stockName.trim();
+        }
+        if (!stockBucket.industry && isUnmaskedValue(pos.industry)) {
+          stockBucket.industry = pos.industry.trim();
+        }
+        if ((!stockBucket.currentPrice || stockBucket.currentPrice <= 0) && Number(pos.currentPrice) > 0) {
+          stockBucket.currentPrice = Number(pos.currentPrice);
+        }
+        if (!stockBucket.dayChange && pos.dayChange) {
+          stockBucket.dayChange = pos.dayChange;
+        }
+      }
+
+      let authorEntry = stockBucket.authorsMap.get(author.authorKey);
+      if (!authorEntry) {
+        authorEntry = {
+          authorKey: author.authorKey,
+          authorName: author.authorName,
+          holdings: [],
+        };
+        stockBucket.authorsMap.set(author.authorKey, authorEntry);
+      }
+
+      authorEntry.holdings.push({
+        jinNangId: jnId,
+        jinNangName: author.jinNangName,
+        weight: Number(pos.weight) || 0,
+        marketValueYuan: Number(pos.marketValueYuan) || 0,
+        totalGainLoss: Number.isFinite(Number(pos.totalGainLoss)) ? Number(pos.totalGainLoss) : null,
+        currentPrice: Number(pos.currentPrice) > 0 ? Number(pos.currentPrice) : null,
+        costBasis: resolveEffectivePositionCost(pos),
+        gainLossNum: parsePercentValue(pos.gainLoss),
+        gainLossRaw: pos.gainLoss || null,
+      });
+    }
+  }
+
+  return byStock;
+}
+
+function summarizeAuthorHoldings(authorEntry, stockCode, fallbackCurrentPrice) {
+  const holdings = authorEntry.holdings || [];
+  const jinNangNames = holdings.map(h => h.jinNangName).filter(Boolean);
+  const currentPrice = holdings.find(h => h.currentPrice > 0)?.currentPrice || fallbackCurrentPrice || null;
+
+  // 若同一位作者在多个锦囊均持有该股，按市值（缺市值时按仓位）加权计算该作者综合成本与盈亏
+  let costNumSum = 0;
+  let costDenSum = 0;
+  let mvSum = 0;
+  let pnlSum = 0;
+  let allHaveMvAndPnl = holdings.length > 0;
+  let pctNumSum = 0;
+  let pctDenSum = 0;
+  let maxWeight = 0;
+
+  for (const h of holdings) {
+    if (h.weight > maxWeight) maxWeight = h.weight;
+    const w = h.marketValueYuan > 0 ? h.marketValueYuan : (h.weight > 0 ? h.weight : 1);
+
+    if (h.costBasis !== null && h.costBasis > 0) {
+      costNumSum += h.costBasis * w;
+      costDenSum += w;
+    }
+
+    if (h.marketValueYuan > 0 && h.totalGainLoss !== null) {
+      mvSum += h.marketValueYuan;
+      pnlSum += h.totalGainLoss;
+    } else {
+      allHaveMvAndPnl = false;
+    }
+
+    if (h.gainLossNum !== null) {
+      pctNumSum += h.gainLossNum * w;
+      pctDenSum += w;
+    }
+  }
+
+  const avgCost = costDenSum > 0 ? roundPriceForSecurity(costNumSum / costDenSum, stockCode) : null;
+
+  let gainLossNum = null;
+  if (holdings.length === 1 && holdings[0].gainLossNum !== null) {
+    gainLossNum = holdings[0].gainLossNum;
+  } else if (allHaveMvAndPnl && mvSum > 0 && (mvSum - pnlSum) > 0) {
+    gainLossNum = (pnlSum / (mvSum - pnlSum)) * 100;
+  } else if (pctDenSum > 0) {
+    gainLossNum = pctNumSum / pctDenSum;
+  } else if (currentPrice > 0 && avgCost > 0) {
+    gainLossNum = ((currentPrice - avgCost) / avgCost) * 100;
+  }
+
+  let pnlState = 'flat';
+  let gainLoss = '--';
+  if (gainLossNum !== null && Number.isFinite(gainLossNum)) {
+    const rounded = Math.round(gainLossNum * 100) / 100;
+    if (Math.abs(rounded) < 1e-6) {
+      pnlState = 'flat';
+      gainLoss = '0.00%';
+    } else if (rounded > 0) {
+      pnlState = 'profit';
+      gainLoss = `+${rounded.toFixed(2)}%`;
+    } else {
+      pnlState = 'loss';
+      gainLoss = `${rounded.toFixed(2)}%`;
+    }
+  }
+
+  return {
+    authorKey: authorEntry.authorKey,
+    authorName: authorEntry.authorName,
+    jinNangCount: holdings.length,
+    jinNangNames,
+    costBasis: avgCost,
+    gainLoss,
+    gainLossNum: gainLossNum !== null && Number.isFinite(gainLossNum) ? Math.round(gainLossNum * 100) / 100 : null,
+    pnlState,
+    isProfit: pnlState === 'profit',
+    weight: Math.round(maxWeight * 100) / 100,
+  };
+}
+
+function computeConsensusHoldings(jinNangList, cache, minAuthors = CONFIG.DEFAULT_CONSENSUS_MIN_AUTHORS, prevStocksMap = null) {
+  const byStock = collectActiveHoldersByStock(jinNangList, cache);
+  const results = [];
+
+  for (const bucket of byStock.values()) {
+    if (bucket.authorsMap.size < minAuthors) continue;
+
+    const authors = [...bucket.authorsMap.values()]
+      .map(entry => summarizeAuthorHoldings(entry, bucket.stockCode, bucket.currentPrice))
+      .sort((a, b) => {
+        const aScore = a.gainLossNum !== null ? a.gainLossNum : -Infinity;
+        const bScore = b.gainLossNum !== null ? b.gainLossNum : -Infinity;
+        if (bScore !== aScore) return bScore - aScore;
+        return a.authorName.localeCompare(b.authorName, 'zh-CN');
+      });
+
+    let profitAuthorCount = 0;
+    let lossAuthorCount = 0;
+    let flatAuthorCount = 0;
+    let costSum = 0;
+    let costCount = 0;
+
+    for (const a of authors) {
+      if (a.pnlState === 'profit') profitAuthorCount += 1;
+      else if (a.pnlState === 'loss') lossAuthorCount += 1;
+      else flatAuthorCount += 1;
+      if (a.costBasis !== null && a.costBasis > 0) {
+        costSum += a.costBasis;
+        costCount += 1;
+      }
+    }
+
+    const avgCostBasis = costCount > 0
+      ? roundPriceForSecurity(costSum / costCount, bucket.stockCode)
+      : null;
+
+    results.push({
+      shortCode: bucket.shortCode,
+      stockCode: bucket.stockCode,
+      stockName: bucket.stockName,
+      industry: bucket.industry,
+      currentPrice: bucket.currentPrice,
+      dayChange: bucket.dayChange,
+      authorCount: authors.length,
+      profitAuthorCount,
+      lossAuthorCount,
+      flatAuthorCount,
+      avgCostBasis,
+      authors,
+      enteredAt: prevStocksMap?.[bucket.shortCode]?.enteredAt || null,
+    });
+  }
+
+  results.sort((a, b) => {
+    if (b.authorCount !== a.authorCount) return b.authorCount - a.authorCount;
+    if (b.profitAuthorCount !== a.profitAuthorCount) return b.profitAuthorCount - a.profitAuthorCount;
+    return a.stockCode.localeCompare(b.stockCode);
+  });
+
+  return results;
+}
+
+function buildConsensusSnapshot(consensusList, prevStocks = {}, minAuthors = CONFIG.DEFAULT_CONSENSUS_MIN_AUTHORS, now = Date.now()) {
+  const stocks = {};
+  for (const item of consensusList) {
+    stocks[item.shortCode] = {
+      shortCode: item.shortCode,
+      stockCode: item.stockCode,
+      stockName: item.stockName,
+      currentPrice: item.currentPrice,
+      authorCount: item.authorCount,
+      authors: item.authors.map(a => ({
+        authorKey: a.authorKey,
+        authorName: a.authorName,
+      })),
+      enteredAt: prevStocks?.[item.shortCode]?.enteredAt || now,
+    };
+  }
+  return {
+    initialized: true,
+    minAuthors,
+    stocks,
+    updatedAt: now,
+  };
+}
+
+function formatPriceForAlert(price, stockCode) {
+  const num = Number(price);
+  if (!Number.isFinite(num) || num <= 0) return '--';
+  const shortCode = normalizeStockCode(stockCode);
+  const secType = stockInfoCache[shortCode]?.secType || '';
+  const decimals = isThreeDecimalSecurity(stockCode, secType, null) ? 3 : 2;
+  return num.toFixed(decimals);
+}
+
+async function sendConsensusNotification(event) {
+  const codeSuffix = event.stockCode ? ` (${event.stockCode})` : '';
+  const priceStr = formatPriceForAlert(event.currentPrice, event.stockCode);
+  let title;
+  let message;
+
+  if (event.changeType === 'added') {
+    const names = (event.authorNames || []).join('、');
+    title = `多投顾共识 · 新晋 ${event.authorCount}人持有`;
+    message = `${event.stockName || '未知'}${codeSuffix}${priceStr !== '--' ? ` ¥${priceStr}` : ''}${names ? ` · ${names}` : ''}`;
+  } else {
+    const exited = (event.exitedAuthorNames || []).join('、');
+    title = '多投顾共识 · 移出列表';
+    const reasonPart = exited ? `（${exited}已退出）` : '';
+    message = `${event.stockName || '未知'}${codeSuffix} 当前仅剩${event.remainingAuthorCount}人持有${reasonPart}`;
+  }
+
+  const safeCode = encodeURIComponent(String(event.stockCode || ''));
+  const notificationId = `ykt-consensus::${safeCode}::${event.alertId}::${Date.now()}`;
+  console.log('[共识通知] 推送共识变动通知:', title, '|', message);
+  return createSystemNotification({ notificationId, title, message });
+}
+
+async function dispatchConsensusAlerts(events) {
+  if (!Array.isArray(events) || events.length === 0) return;
+
+  const now = Date.now();
+  const todayStart = getTodayStartTimestamp(now);
+  const newAlerts = events.map((ev) => {
+    const isAdded = ev.changeType === 'added';
+    const namesText = isAdded
+      ? (ev.authorNames || []).join('、')
+      : ((ev.exitedAuthorNames || []).length > 0
+        ? `${ev.exitedAuthorNames.join('、')}已退出 · 剩${ev.remainingAuthorCount}人`
+        : `仅剩${ev.remainingAuthorCount}人持有`);
+
+    return {
+      id: ev.alertId,
+      alertKind: 'consensus',
+      jinNangId: '__consensus__',
+      jinNangName: namesText,
+      tradeType: isAdded ? '新晋共识' : '退出共识',
+      tradeCategory: isAdded ? 'consensus_add' : 'consensus_remove',
+      stockCode: ev.stockCode || '',
+      stockName: ev.stockName || '未知',
+      price: formatPriceForAlert(ev.currentPrice, ev.stockCode),
+      authorCount: isAdded ? ev.authorCount : ev.remainingAuthorCount,
+      tradeTime: ev.timestamp || now,
+    };
+  });
+
+  let totalUnread = 0;
+  await withStorageLock(async () => {
+    const data = await chrome.storage.local.get(['unreadTradeAlerts']);
+    const existing = Array.isArray(data.unreadTradeAlerts)
+      ? data.unreadTradeAlerts.filter(a => a && (Number(a.tradeTime) || 0) >= todayStart)
+      : [];
+    const byId = new Map();
+    for (const item of [...newAlerts, ...existing]) {
+      if (item && item.id && !byId.has(item.id)) {
+        byId.set(item.id, item);
+      }
+    }
+    const merged = [...byId.values()]
+      .sort((a, b) => (b.tradeTime || 0) - (a.tradeTime || 0))
+      .slice(0, CONFIG.MAX_UNREAD_ALERTS);
+    totalUnread = merged.length;
+    await chrome.storage.local.set({ unreadTradeAlerts: merged });
+  });
+
+  await updateActionBadgeCount(totalUnread);
+
+  chrome.runtime.sendMessage({
+    type: 'NEW_TRADE_ALERTS',
+    alerts: newAlerts,
+  }).catch(() => {});
+
+  for (const ev of events) {
+    await sendConsensusNotification(ev);
+  }
+}
+
+async function reconcileConsensusAndNotify({ silent = false } = {}) {
+  const pendingEvents = [];
+  let stateChanged = false;
+
+  await withStorageLock(async () => {
+    const data = await chrome.storage.local.get(['settings', 'jinNangList', 'jinNangCache', 'consensusState']);
+    const jinNangList = data.jinNangList || [];
+    const cache = data.jinNangCache || {};
+    const minAuthors = resolveConsensusMinAuthors(data.settings);
+    const prevState = data.consensusState && typeof data.consensusState === 'object' ? data.consensusState : null;
+    const prevStocks = (prevState && prevState.stocks && typeof prevState.stocks === 'object') ? prevState.stocks : {};
+
+    const hasAnyPositionsSnapshot = jinNangList.length === 0 ||
+      jinNangList.some(jn => (Number(cache[String(jn.id)]?.positionsFetchedAt) || 0) > 0);
+    if (!hasAnyPositionsSnapshot) {
+      return;
+    }
+
+    const now = Date.now();
+    const currentList = computeConsensusHoldings(jinNangList, cache, minAuthors, prevStocks);
+    const nextState = buildConsensusSnapshot(currentList, prevStocks, minAuthors, now);
+
+    // 首次建基线、阈值调整或显式静默模式：只保存快照，不触发误报通知
+    const shouldDiffAndAlert = Boolean(
+      !silent &&
+      prevState?.initialized &&
+      prevState.minAuthors === minAuthors
+    );
+
+    if (shouldDiffAndAlert) {
+      const allActiveByStock = collectActiveHoldersByStock(jinNangList, cache);
+
+      for (const item of currentList) {
+        if (!prevStocks[item.shortCode]) {
+          pendingEvents.push({
+            alertId: `consensus-add-${item.shortCode}-${now}`,
+            changeType: 'added',
+            shortCode: item.shortCode,
+            stockCode: item.stockCode,
+            stockName: item.stockName,
+            currentPrice: item.currentPrice,
+            authorCount: item.authorCount,
+            authorNames: item.authors.map(a => a.authorName),
+            timestamp: now,
+          });
+        }
+      }
+
+      for (const [shortCode, prevItem] of Object.entries(prevStocks)) {
+        if (!nextState.stocks[shortCode]) {
+          const remainingBucket = allActiveByStock.get(shortCode);
+          const remainingKeySet = new Set(remainingBucket ? [...remainingBucket.authorsMap.keys()] : []);
+          const exitedAuthorNames = (prevItem.authors || [])
+            .filter(a => a && !remainingKeySet.has(a.authorKey))
+            .map(a => a.authorName)
+            .filter(Boolean);
+
+          pendingEvents.push({
+            alertId: `consensus-remove-${shortCode}-${now}`,
+            changeType: 'removed',
+            shortCode,
+            stockCode: remainingBucket?.stockCode || prevItem.stockCode || formatFullStockCode(shortCode),
+            stockName: (remainingBucket && isUnmaskedValue(remainingBucket.stockName))
+              ? remainingBucket.stockName
+              : (prevItem.stockName || '未知'),
+            currentPrice: remainingBucket?.currentPrice || prevItem.currentPrice || null,
+            remainingAuthorCount: remainingKeySet.size,
+            exitedAuthorNames,
+            timestamp: now,
+          });
+        }
+      }
+    }
+
+    const prevSig = JSON.stringify({
+      initialized: Boolean(prevState?.initialized),
+      minAuthors: prevState?.minAuthors,
+      stocks: prevStocks,
+    });
+    const nextSig = JSON.stringify({
+      initialized: nextState.initialized,
+      minAuthors: nextState.minAuthors,
+      stocks: nextState.stocks,
+    });
+
+    if (prevSig !== nextSig) {
+      await chrome.storage.local.set({ consensusState: nextState });
+      stateChanged = true;
+    }
+  });
+
+  if (pendingEvents.length > 0) {
+    await dispatchConsensusAlerts(pendingEvents);
+  }
+  if (stateChanged || pendingEvents.length > 0) {
+    notifyDataUpdated();
+  }
+}
+
 chrome.notifications.onClicked.addListener(async (notificationId) => {
   try {
     chrome.notifications.clear(notificationId, () => {
       void chrome.runtime?.lastError;
     });
-    if (typeof notificationId === 'string' && notificationId.startsWith('ykt-trade::')) {
+    if (
+      typeof notificationId === 'string' &&
+      (notificationId.startsWith('ykt-trade::') || notificationId.startsWith('ykt-consensus::'))
+    ) {
       const parts = notificationId.split('::');
       const stockCode = decodeURIComponent(parts[1] || '');
       const alertId = parts[2] || null;
@@ -2268,10 +2852,17 @@ async function handleMessage(message, sender, sendResponse) {
         break;
       case 'API_DATA_INTERCEPTED':
         await enqueueInterceptedData(message.dataType, message.jinNangId, message.data);
+        if (!refreshQueue.isProcessing && (message.dataType === 'RepoList' || message.dataType === 'Summary')) {
+          await reconcileConsensusAndNotify();
+        }
         safeReply({ success: true });
         break;
       case 'UPDATE_COLLAPSED_IDS':
         await updateCollapsedIds(message.collapsedIds);
+        safeReply({ success: true });
+        break;
+      case 'UPDATE_CONSENSUS_COLLAPSED':
+        await withStorageLock(() => chrome.storage.local.set({ consensusCollapsed: Boolean(message.collapsed) }));
         safeReply({ success: true });
         break;
       case 'UPDATE_THEME':
@@ -2699,6 +3290,8 @@ async function getAllData() {
     'theme',
     'jinNangList',
     'jinNangCache',
+    'consensusState',
+    'consensusCollapsed',
     'serverHealth',
     'collapsedJinNangIds',
     'unreadTradeAlerts',
@@ -2816,6 +3409,13 @@ async function getAllData() {
     withStorageLock(() => chrome.storage.local.set({ unreadTradeAlerts })).catch(() => {});
   }
   const notificationPermission = await getNotificationPermissionLevel();
+  const consensusMinAuthors = resolveConsensusMinAuthors(data.settings);
+  const consensusStocks = computeConsensusHoldings(
+    jinNangList,
+    cache,
+    consensusMinAuthors,
+    data.consensusState?.stocks || null
+  );
   
   return {
     settings: data.settings || { enabled: true, pollInterval: 1 },
@@ -2826,6 +3426,9 @@ async function getAllData() {
     recentTrades,
     summaries,
     fetchedAtMap,
+    consensusStocks,
+    consensusMinAuthors,
+    consensusCollapsed: Boolean(data.consensusCollapsed),
     unreadTradeAlerts,
     notificationPermission,
     collapsedJinNangIds: Array.isArray(data.collapsedJinNangIds) ? data.collapsedJinNangIds.map(String) : [],
@@ -2848,15 +3451,22 @@ async function updateCollapsedIds(collapsedIds) {
 
 async function updateSettings(newSettings) {
   let intervalChanged = false;
+  let consensusThresholdChanged = false;
   await withStorageLock(async () => {
     const data = await chrome.storage.local.get(['settings']);
     const prev = data.settings || { enabled: true, pollInterval: CONFIG.DEFAULT_POLL_INTERVAL };
     const settings = { ...prev, ...newSettings };
     intervalChanged = newSettings?.pollInterval !== undefined && settings.pollInterval !== prev.pollInterval;
+    consensusThresholdChanged =
+      newSettings?.consensusMinAuthors !== undefined &&
+      resolveConsensusMinAuthors(settings) !== resolveConsensusMinAuthors(prev);
     await chrome.storage.local.set({ settings });
   });
   if (intervalChanged || newSettings?.pollInterval !== undefined) {
     await setupAlarm();
+  }
+  if (consensusThresholdChanged) {
+    await reconcileConsensusAndNotify({ silent: true });
   }
 }
 
@@ -2923,7 +3533,7 @@ async function removeJinNang(jinNangId) {
     }
     if (Array.isArray(data.unreadTradeAlerts)) {
       const nextAlerts = data.unreadTradeAlerts.filter(
-        a => a && String(a.jinNangId) !== normalizedId && (Number(a.tradeTime) || 0) >= todayStart
+        a => a && (a.alertKind === 'consensus' || String(a.jinNangId) !== normalizedId) && (Number(a.tradeTime) || 0) >= todayStart
       );
       patch.unreadTradeAlerts = nextAlerts;
       remainingUnreadCount = nextAlerts.length;
@@ -2934,6 +3544,7 @@ async function removeJinNang(jinNangId) {
   if (remainingUnreadCount !== null) {
     await updateActionBadgeCount(remainingUnreadCount);
   }
+  await reconcileConsensusAndNotify();
   await syncServerHealthFromMap();
   notifyDataUpdated();
 }

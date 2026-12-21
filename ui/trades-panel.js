@@ -247,7 +247,7 @@
   }
 
   /**
-   * 渲染挂载在卡片头部的悬停调仓记录胶囊与统一时间线浮层（方向语义化色彩 + 今日置顶去重）
+   * 渲染挂载在卡片头部的调仓记录胶囊与点击展开的统一时间线浮层（方向语义化色彩 + 今日置顶去重）
    */
   function renderTradesHeaderTrigger(todayTrades = [], recentTrades = [], options = {}) {
     const u = getUtils();
@@ -343,18 +343,24 @@
       ? `<span class="ykt-trades-popover-total">共 ${totalCount} 笔</span>`
       : '';
 
+    const closeIconSvg =
+      '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"></path></svg>';
+
     return (
       `<div class="ykt-trades-trigger-wrap">` +
-        `<button type="button" class="ykt-trades-pill ${pillClass}" aria-label="悬停查看调仓记录">` +
+        `<button type="button" class="ykt-trades-pill ${pillClass}" aria-haspopup="dialog" aria-expanded="false" aria-label="点击查看调仓记录">` +
           pillInnerHtml +
         `</button>` +
-        `<div class="ykt-trades-popover" role="tooltip">` +
+        `<div class="ykt-trades-popover" role="dialog" aria-label="调仓记录">` +
           `<div class="ykt-trades-popover-head">` +
             `<div class="ykt-trades-popover-head-left">` +
               `<span class="ykt-trades-popover-title">调仓记录</span>` +
               `${headerPills.join('')}` +
             `</div>` +
-            `${totalMetaHtml}` +
+            `<div class="ykt-trades-popover-head-right">` +
+              `${totalMetaHtml}` +
+              `<button type="button" class="ykt-popover-close-btn" title="关闭" aria-label="关闭调仓记录">${closeIconSvg}</button>` +
+            `</div>` +
           `</div>` +
           `${listHtml}` +
         `</div>` +

@@ -954,6 +954,16 @@
   border-color: #cbd5e1;
 }
 
+.ykt-trade-alert-banner.is-consensus-add {
+  background: linear-gradient(90deg, #f5f3ff 0%, #eef2ff 100%);
+  border-color: #c4b5fd;
+}
+
+.ykt-trade-alert-banner.is-consensus-remove {
+  background: linear-gradient(90deg, #fffbeb 0%, #f8fafc 100%);
+  border-color: #fde68a;
+}
+
 .ykt-trade-alert-main {
   appearance: none;
   border: none;
@@ -986,6 +996,14 @@
   background: #475569;
 }
 
+.ykt-trade-alert-banner.is-consensus-add .ykt-trade-alert-dot {
+  background: #7c3aed;
+}
+
+.ykt-trade-alert-banner.is-consensus-remove .ykt-trade-alert-dot {
+  background: #d97706;
+}
+
 .ykt-trade-alert-text {
   display: flex;
   align-items: center;
@@ -1012,6 +1030,14 @@
 
 .ykt-trade-alert-banner.is-close .ykt-trade-alert-action {
   background: #475569;
+}
+
+.ykt-trade-alert-banner.is-consensus-add .ykt-trade-alert-action {
+  background: #7c3aed;
+}
+
+.ykt-trade-alert-banner.is-consensus-remove .ykt-trade-alert-action {
+  background: #d97706;
 }
 
 .ykt-trade-alert-body {
@@ -1046,6 +1072,16 @@
 .ykt-trade-alert-banner.is-close .ykt-trade-alert-more {
   color: #334155;
   background: rgba(203, 213, 225, 0.65);
+}
+
+.ykt-trade-alert-banner.is-consensus-add .ykt-trade-alert-more {
+  color: #6d28d9;
+  background: rgba(221, 214, 254, 0.75);
+}
+
+.ykt-trade-alert-banner.is-consensus-remove .ykt-trade-alert-more {
+  color: #b45309;
+  background: rgba(254, 243, 199, 0.85);
 }
 
 .ykt-trade-alert-close {

@@ -122,6 +122,8 @@
     if (cat === 'add') return '加仓';
     if (cat === 'reduce') return '减仓';
     if (cat === 'close') return '清仓';
+    if (cat === 'consensus_add') return '新晋共识';
+    if (cat === 'consensus_remove') return '退出共识';
     return alert?.tradeType || '调仓';
   }
 
@@ -833,20 +835,34 @@
       } else {
         const latest = alerts[0];
         const cat = latest.tradeCategory || 'other';
+        const isConsensusAdd = cat === 'consensus_add';
+        const isConsensusRemove = cat === 'consensus_remove';
         const isClose = cat === 'close';
         const isReduce = cat === 'reduce';
+        els.tradeAlertBanner.classList.toggle('is-consensus-add', isConsensusAdd);
+        els.tradeAlertBanner.classList.toggle('is-consensus-remove', isConsensusRemove);
         els.tradeAlertBanner.classList.toggle('is-close', isClose);
         els.tradeAlertBanner.classList.toggle('is-sell', isReduce);
-        els.tradeAlertBanner.classList.toggle('is-buy', !isClose && !isReduce);
+        els.tradeAlertBanner.classList.toggle('is-buy', !isConsensusAdd && !isConsensusRemove && !isClose && !isReduce);
 
         const actionLabel = normalizeAlertActionLabel(latest);
         const clock = utils.formatShortTime ? utils.formatShortTime(latest.tradeTime) : '';
         const moreBadge = alerts.length > 1
-          ? `<span class="ykt-trade-alert-more">+${alerts.length - 1}笔</span>`
+          ? `<span class="ykt-trade-alert-more">+${alerts.length - 1}条</span>`
           : '';
+        let bodyText;
+        if (isConsensusAdd) {
+          const countPart = Number(latest.authorCount) > 0 ? ` (${latest.authorCount}人持有)` : '';
+          bodyText = `${latest.stockName || '未知'}${countPart}`;
+        } else if (isConsensusRemove) {
+          const remPart = Number.isFinite(Number(latest.authorCount)) ? ` (剩${latest.authorCount}人)` : '';
+          bodyText = `${latest.stockName || '未知'}${remPart}`;
+        } else {
+          bodyText = `${latest.stockName || '未知'} ¥${latest.price || '--'}`;
+        }
         els.tradeAlertText.innerHTML =
           `<span class="ykt-trade-alert-action">${utils.escapeHtml(actionLabel)}</span>` +
-          `<span class="ykt-trade-alert-body">${utils.escapeHtml(latest.stockName || '未知')} ¥${utils.escapeHtml(latest.price || '--')}</span>` +
+          `<span class="ykt-trade-alert-body">${utils.escapeHtml(bodyText)}</span>` +
           `<span class="ykt-trade-alert-meta">${clock ? utils.escapeHtml(clock) + ' · ' : ''}${utils.escapeHtml(latest.jinNangName || '')}</span>` +
           moreBadge;
         els.tradeAlertBanner.classList.remove('hidden');

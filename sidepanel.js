@@ -1,6 +1,6 @@
 // ============================================
 // 有看投锦囊监控 - Side Panel 统一编排层
-// 负责协同 topbar / cardShell / summaryPanel / positionsPanel / tradesPanel
+// 负责协同 topbar / consensusPanel / cardShell / summaryPanel / positionsPanel / tradesPanel
 // ============================================
 
 const DEFAULT_THEME = 'blue';
@@ -9,10 +9,11 @@ const elements = {
   topbarRoot: document.getElementById('topbarRoot'),
   mainScroll: document.getElementById('mainScroll'),
   emptyState: document.getElementById('emptyState'),
+  consensusRoot: document.getElementById('consensusRoot'),
   jinNangList: document.getElementById('jinNangList'),
 };
 
-// 统一应用状态（供全部 5 个 UI 子模块共享读取与局部交互同步）
+// 统一应用状态（供全部 UI 子模块共享读取与局部交互同步）
 const appState = {
   dataHydrated: false,
   settings: { enabled: true, pollInterval: 1 },
@@ -23,6 +24,9 @@ const appState = {
   recentTrades: {},
   summaries: {},
   fetchedAtMap: {},
+  consensusStocks: [],
+  consensusMinAuthors: 2,
+  consensusCollapsed: false,
   unreadTradeAlerts: [],
   serverHealth: null,
   refreshState: {
@@ -40,6 +44,7 @@ const appState = {
 };
 
 let collapsedStateHydrated = false;
+let consensusCollapsedHydrated = false;
 let previousData = null; // 最近一次已提交至 DOM 的数据快照（用于无闪烁增量对比）
 let dndController = null;
 let initialized = false;
@@ -67,6 +72,7 @@ async function initSidePanel() {
     elements.topbarRoot = document.getElementById('topbarRoot');
     elements.mainScroll = document.getElementById('mainScroll');
     elements.emptyState = document.getElementById('emptyState');
+    elements.consensusRoot = document.getElementById('consensusRoot');
     elements.jinNangList = document.getElementById('jinNangList');
 
     mountTopbarModule();
@@ -228,6 +234,9 @@ function createDataSnapshot(state) {
     recentTrades: { ...(state.recentTrades || {}) },
     summaries: { ...(state.summaries || {}) },
     fetchedAtMap: { ...(state.fetchedAtMap || {}) },
+    consensusStocks: Array.isArray(state.consensusStocks) ? state.consensusStocks : [],
+    consensusMinAuthors: state.consensusMinAuthors || 2,
+    consensusCollapsed: Boolean(state.consensusCollapsed),
     refreshingId: state.refreshState?.jinNangId || null,
   };
 }
@@ -282,6 +291,16 @@ function loadData(forceFullRender = false) {
           appState.recentTrades = response.recentTrades || {};
           appState.summaries = response.summaries || {};
           appState.fetchedAtMap = response.fetchedAtMap || {};
+          appState.consensusStocks = Array.isArray(response.consensusStocks)
+            ? response.consensusStocks
+            : [];
+          appState.consensusMinAuthors = Number(response.consensusMinAuthors) >= 2
+            ? Number(response.consensusMinAuthors)
+            : 2;
+          if (!consensusCollapsedHydrated && typeof response.consensusCollapsed === 'boolean') {
+            appState.consensusCollapsed = response.consensusCollapsed;
+            consensusCollapsedHydrated = true;
+          }
           appState.unreadTradeAlerts = Array.isArray(response.unreadTradeAlerts)
             ? response.unreadTradeAlerts
             : [];
@@ -320,12 +339,38 @@ function loadData(forceFullRender = false) {
   });
 }
 
+function renderConsensusPanel() {
+  if (!elements.consensusRoot) return;
+  const consensusPanel = window.YKT_UI?.consensusPanel;
+  const stocks = Array.isArray(appState.consensusStocks) ? appState.consensusStocks : [];
+
+  if (!consensusPanel || stocks.length === 0) {
+    elements.consensusRoot.classList.add('hidden');
+    if (elements.consensusRoot.innerHTML !== '') {
+      elements.consensusRoot.innerHTML = '';
+    }
+    return;
+  }
+
+  const nextHtml = consensusPanel.renderConsensusSection(stocks, {
+    collapsed: appState.consensusCollapsed,
+    minAuthors: appState.consensusMinAuthors,
+  });
+
+  if (elements.consensusRoot.innerHTML !== nextHtml) {
+    elements.consensusRoot.innerHTML = nextHtml;
+  }
+  elements.consensusRoot.classList.remove('hidden');
+}
+
 function commitRender(forceFull = false) {
   window.YKT_UI?.topbar?.updateTopbar(appState);
 
   if (forceFull || !previousData) {
+    renderConsensusPanel();
     renderJinNangList();
   } else {
+    renderConsensusPanel();
     renderUIIncremental();
   }
 
@@ -593,7 +638,39 @@ function playTradeAlertChime() {
   } catch (_) {}
 }
 
+function handleConsensusToggleCollapse() {
+  appState.consensusCollapsed = !appState.consensusCollapsed;
+  renderConsensusPanel();
+  if (previousData) {
+    previousData.consensusCollapsed = appState.consensusCollapsed;
+  }
+  sendMessageSafe({
+    type: 'UPDATE_CONSENSUS_COLLAPSED',
+    collapsed: appState.consensusCollapsed,
+  });
+}
+
+function handleConsensusRootClick(e) {
+  const target = e.target instanceof Element ? e.target : e.target?.parentElement;
+  if (!target || typeof target.closest !== 'function') return;
+  window.YKT_UI?.consensusPanel?.handleConsensusClick(target, e, {
+    onOpenStock: openStockInXueqiu,
+    onToggleCollapse: handleConsensusToggleCollapse,
+  });
+}
+
+function handleConsensusRootKeyDown(e) {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const target = e.target instanceof Element ? e.target : e.target?.parentElement;
+  if (target?.closest?.('.ykt-consensus-header')) {
+    e.preventDefault();
+    handleConsensusToggleCollapse();
+  }
+}
+
 function bindEvents() {
+  elements.consensusRoot?.addEventListener('click', handleConsensusRootClick);
+  elements.consensusRoot?.addEventListener('keydown', handleConsensusRootKeyDown);
   elements.jinNangList?.addEventListener('click', handleJinNangListClick);
 
   // 拖拽结束检测：一旦拖拽释放且存在挂起更新，立即无损补齐 DOM 渲染
@@ -782,6 +859,11 @@ async function removeJinNangConfirmed(jinNangId) {
   const cardEl = findCardElementById(idStr);
   if (cardEl && cardEl.parentNode) {
     cardEl.parentNode.removeChild(cardEl);
+  }
+
+  if (appState.jinNangList.length < (appState.consensusMinAuthors || 2)) {
+    appState.consensusStocks = [];
+    renderConsensusPanel();
   }
 
   syncFilterAndEmptyStates();
