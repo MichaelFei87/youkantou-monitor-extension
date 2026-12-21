@@ -149,24 +149,6 @@
       .replace(/'/g, '&#39;');
   }
 
-  function parseSignedPercent(val, fallback = '--') {
-    const u = getUtils();
-    if (typeof u.parseSignedPercent === 'function') {
-      return u.parseSignedPercent(val, fallback);
-    }
-    const raw = val === null || val === undefined ? '' : String(val).trim();
-    if (!raw || raw === '--') {
-      return { valid: false, num: NaN, state: 'flat', className: 'flat', display: fallback };
-    }
-    const num = Number(raw.replace('%', '').replace(/^\+/, ''));
-    if (!Number.isFinite(num) || Math.abs(num) < 1e-9) {
-      return { valid: Number.isFinite(num), num: 0, state: 'flat', className: 'flat', display: Number.isFinite(num) ? '0.00%' : raw };
-    }
-    return num > 0
-      ? { valid: true, num, state: 'profit', className: 'positive', display: (raw.startsWith('+') ? raw : '+' + raw) }
-      : { valid: true, num, state: 'loss', className: 'negative', display: raw };
-  }
-
   function formatSyncLabel(fetchedAt) {
     if (!fetchedAt) return '';
     const u = getUtils();

@@ -31,10 +31,14 @@
   }
 
   function detectDataType(urlStr) {
-    if (urlStr.includes('RepoList')) return 'RepoList';
-    if (urlStr.includes('TradePage')) return 'TradePage';
-    if (urlStr.includes('Summary')) return 'Summary';
+    if (/\/JinNang\/Data\/RepoList(?:$|[?#])/i.test(urlStr)) return 'RepoList';
+    if (/\/JinNang\/Data\/TradePage(?:$|[?#])/i.test(urlStr)) return 'TradePage';
+    if (/\/JinNang\/Data\/Summary(?:$|[?#])/i.test(urlStr)) return 'Summary';
     return null;
+  }
+
+  function isValidYktResponse(data) {
+    return Boolean(data && typeof data === 'object' && data.result && data.result.code === 0 && data.detail);
   }
 
   // 拦截 XMLHttpRequest
@@ -58,11 +62,12 @@
         try {
           if (!xhr.responseText) return;
           const data = JSON.parse(xhr.responseText);
+          if (!isValidYktResponse(data)) return;
           window.dispatchEvent(new CustomEvent('ykt-api-response', {
             detail: { dataType, jinNangId, data }
           }));
         } catch (e) {
-          console.error('[YKT Injected] 解析响应失败:', e);
+          console.warn('[YKT Injected] 解析响应失败:', e);
         }
       });
     }
@@ -84,11 +89,12 @@
       const jinNangId = extractJinNangId(init && init.body, url);
       const clonedResponse = response.clone();
       clonedResponse.json().then(data => {
+        if (!isValidYktResponse(data)) return;
         window.dispatchEvent(new CustomEvent('ykt-api-response', {
           detail: { dataType, jinNangId, data }
         }));
       }).catch((e) => {
-        console.error('[YKT Injected] 克隆响应解析失败:', e);
+        console.warn('[YKT Injected] 克隆响应解析失败:', e);
       });
     }
 

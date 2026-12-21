@@ -8,7 +8,6 @@
     "sidePanel",
     "alarms",
     "tabs",
-    "tabGroups",
     "notifications",
     "storage",
     "contextMenus"
@@ -43,13 +42,6 @@
       "matches": ["https://youkantou.emoney.cn/*"],
       "js": ["content.js"],
       "run_at": "document_start"
-    }
-  ],
-  
-  "web_accessible_resources": [
-    {
-      "resources": ["injected.js"],
-      "matches": ["https://youkantou.emoney.cn/*"]
     }
   ],
   

@@ -7,10 +7,10 @@
   const YKT_UI = (global.YKT_UI = global.YKT_UI || {});
 
   const FALLBACK_THEMES = [
-    { id: 'slate', label: '石墨灰', color: '#334155', tabGroupColor: 'grey' },
-    { id: 'blue', label: '深海蓝', color: '#1a73e8', tabGroupColor: 'blue' },
-    { id: 'teal', label: '青黛蓝', color: '#0891b2', tabGroupColor: 'cyan' },
-    { id: 'purple', label: '极光紫', color: '#6d28d9', tabGroupColor: 'purple' },
+    { id: 'slate', label: '石墨灰', color: '#334155' },
+    { id: 'blue', label: '深海蓝', color: '#1a73e8' },
+    { id: 'teal', label: '青黛蓝', color: '#0891b2' },
+    { id: 'purple', label: '极光紫', color: '#6d28d9' },
   ];
 
   const POLL_OPTIONS = [
@@ -546,6 +546,8 @@
       if (manualSpinTimer) clearTimeout(manualSpinTimer);
       try {
         await activeCallbacks.onRefreshAll?.();
+      } catch (_) {
+        // 静默兜底，避免未捕获 Promise rejection
       } finally {
         manualSpinTimer = setTimeout(() => {
           manualSpinTimer = null;
@@ -817,9 +819,14 @@
       }
     }
 
-    // 8. 面板内实时新调仓提醒横幅（严格对齐 建仓/加仓=红、减仓=绿、清仓=岩石灰 四态色彩语义）
+    // 8. 面板内实时新调仓提醒横幅（严格对齐 建仓/加仓=红、减仓=绿、清仓=岩石灰 四态色彩语义，并自动过滤跨日旧提醒）
     if (els.tradeAlertBanner && els.tradeAlertText) {
-      const alerts = Array.isArray(appState?.unreadTradeAlerts) ? appState.unreadTradeAlerts : [];
+      const todayStart = typeof utils.getBeijingTodayStart === 'function'
+        ? utils.getBeijingTodayStart(appState?.nowMs)
+        : 0;
+      const alerts = Array.isArray(appState?.unreadTradeAlerts)
+        ? appState.unreadTradeAlerts.filter(a => a && (!todayStart || (Number(a.tradeTime) || 0) >= todayStart))
+        : [];
       if (alerts.length === 0) {
         els.tradeAlertBanner.classList.add('hidden');
         els.tradeAlertText.innerHTML = '';

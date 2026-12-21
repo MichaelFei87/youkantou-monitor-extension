@@ -24,7 +24,6 @@ const appState = {
   summaries: {},
   fetchedAtMap: {},
   unreadTradeAlerts: [],
-  notificationPermission: 'granted',
   serverHealth: null,
   refreshState: {
     isRefreshing: false,
@@ -53,6 +52,7 @@ let latestRequestSeq = 0;
 let pendingRenderAfterDrag = false;
 let pendingFullRenderAfterDrag = false;
 let isAddingJinNang = false;
+let topbarClockTimer = null;
 
 // ============================================
 // 生命周期初始化
@@ -62,19 +62,23 @@ async function initSidePanel() {
   if (initialized) return;
   initialized = true;
 
-  // 重新获取一次节点引用，兼容动态测试环境
-  elements.topbarRoot = document.getElementById('topbarRoot');
-  elements.mainScroll = document.getElementById('mainScroll');
-  elements.emptyState = document.getElementById('emptyState');
-  elements.jinNangList = document.getElementById('jinNangList');
+  try {
+    // 重新获取一次节点引用，兼容动态测试环境
+    elements.topbarRoot = document.getElementById('topbarRoot');
+    elements.mainScroll = document.getElementById('mainScroll');
+    elements.emptyState = document.getElementById('emptyState');
+    elements.jinNangList = document.getElementById('jinNangList');
 
-  mountTopbarModule();
-  mountDragAndDropModule();
-  bindEvents();
-  initActiveTabDetection();
+    mountTopbarModule();
+    mountDragAndDropModule();
+    bindEvents();
+    initActiveTabDetection();
 
-  await loadTheme();
-  await loadData(true);
+    await loadTheme();
+    await loadData(true);
+  } catch (err) {
+    console.warn('[SidePanel] 初始化异常:', err);
+  }
 }
 
 if (document.readyState === 'loading') {
@@ -281,7 +285,6 @@ function loadData(forceFullRender = false) {
           appState.unreadTradeAlerts = Array.isArray(response.unreadTradeAlerts)
             ? response.unreadTradeAlerts
             : [];
-          appState.notificationPermission = response.notificationPermission || 'granted';
           appState.serverHealth = response.serverHealth || null;
 
           const activeRefreshId = response.refreshing ? String(response.refreshing) : null;
@@ -309,7 +312,7 @@ function loadData(forceFullRender = false) {
 
         commitRender(shouldFullRender || !previousData);
       } catch (error) {
-        console.error('加载数据失败:', error);
+        console.warn('[SidePanel] 加载数据失败:', error);
       } finally {
         resolvers.forEach(fn => fn());
       }
@@ -568,6 +571,9 @@ function playTradeAlertChime() {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
+    if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      ctx.resume().catch(() => {});
+    }
     const now = ctx.currentTime;
     const notes = [880, 1174.66]; // A5 -> D6 清脆双音提示
     notes.forEach((freq, idx) => {
@@ -598,7 +604,15 @@ function bindEvents() {
   document.addEventListener('pointerup', scheduleFlushCheck);
   document.addEventListener('pointercancel', scheduleFlushCheck);
   document.addEventListener('keyup', scheduleFlushCheck);
+  document.addEventListener('focusout', scheduleFlushCheck);
   window.addEventListener('blur', scheduleFlushCheck);
+
+  // 每分钟刷新顶栏交易时段/午休/跨日状态，避免侧边栏常开时状态胶囊滞后
+  if (!topbarClockTimer) {
+    topbarClockTimer = setInterval(() => {
+      window.YKT_UI?.topbar?.updateTopbar(appState);
+    }, 60000);
+  }
 
   chrome.runtime?.onMessage?.addListener?.((message) => {
     if (!message || typeof message !== 'object') return;
@@ -780,17 +794,22 @@ async function removeJinNangConfirmed(jinNangId) {
       jinNangId: idStr,
     });
   } catch (error) {
-    console.error('删除锦囊失败:', error);
+    console.warn('[SidePanel] 删除锦囊失败:', error);
   }
 }
 
 function openJinNangPage(jnId) {
   const idStr = String(jnId ?? '').trim();
   if (!idStr) return;
-  chrome.tabs?.create?.({
-    url: `https://youkantou.emoney.cn/jinNang/${encodeURIComponent(idStr)}`,
-    active: true,
-  });
+  try {
+    const res = chrome.tabs?.create?.({
+      url: `https://youkantou.emoney.cn/jinNang/${encodeURIComponent(idStr)}`,
+      active: true,
+    });
+    if (res && typeof res.catch === 'function') {
+      res.catch(() => {});
+    }
+  } catch (_) {}
 }
 
 function openStockInXueqiu(stockCode) {
@@ -846,12 +865,6 @@ function initActiveTabDetection() {
 // 主题管理与跨进程安全通信
 // ============================================
 
-function getTabGroupColorForTheme(themeId) {
-  const options = window.YKT_UI?.utils?.THEME_OPTIONS || [];
-  const matched = options.find(opt => opt.id === themeId);
-  return matched?.tabGroupColor || 'blue';
-}
-
 function normalizeSupportedTheme(themeId) {
   const validIds = new Set((window.YKT_UI?.utils?.THEME_OPTIONS || []).map(o => o.id));
   if (themeId && validIds.has(themeId)) return themeId;
@@ -870,10 +883,6 @@ async function loadTheme() {
     const savedTheme = data?.theme || DEFAULT_THEME;
     applyTheme(savedTheme);
     window.YKT_UI?.topbar?.updateTopbar(appState);
-    await sendMessageSafe({
-      type: 'UPDATE_TAB_GROUP_COLOR',
-      color: getTabGroupColorForTheme(savedTheme),
-    });
   } catch (_) {
     applyTheme(DEFAULT_THEME);
   }
@@ -884,16 +893,15 @@ async function handleThemeChange(themeId) {
   applyTheme(nextTheme);
   window.YKT_UI?.topbar?.updateTopbar(appState);
 
-  // 统一交由 background.js 在全局存储互斥锁内持久化主题并同步标签组颜色
+  // 统一交由 background.js 在全局存储互斥锁内持久化主题
   await sendMessageSafe({
-    type: 'UPDATE_TAB_GROUP_COLOR',
+    type: 'UPDATE_THEME',
     theme: nextTheme,
-    color: getTabGroupColorForTheme(nextTheme),
   });
 }
 
 async function sendMessageSafe(payload) {
-  if (!chrome?.runtime?.sendMessage) return null;
+  if (!chrome?.runtime?.id || !chrome?.runtime?.sendMessage) return null;
   try {
     return await chrome.runtime.sendMessage(payload);
   } catch (err) {

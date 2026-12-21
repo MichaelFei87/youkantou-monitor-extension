@@ -50,12 +50,14 @@ youkantou-monitor-extension/
 
 ### 数据获取机制
 
-扩展采用**间接数据获取模式**，通过拦截页面网络请求获取数据：
+扩展采用**纯后台签名直连模式**，在 Service Worker 内直接请求有看投接口，全程不创建任何浏览器标签页或标签组：
 
 ```
-background.js 创建隐藏Tab → 加载锦囊页面 → injected.js 拦截XHR/Fetch 
-→ content.js 接收数据 → 发送消息给 background.js → 存储到 chrome.storage
+background.js (Service Worker) 构造签名请求 → 并发 fetch Summary / RepoList / TradePage
+→ 解析并融合腾讯/东财实时行情 → 存储到 chrome.storage → 推送 DATA_UPDATED 到侧边栏
 ```
+
+（若用户主动在浏览器中打开并登录有看投网页，`content.js` 会被动同步 `Ykt-Token` 供后台请求复用。）
 
 ### 刷新流程
 
@@ -68,15 +70,15 @@ background.js 创建隐藏Tab → 加载锦囊页面 → injected.js 拦截XHR/F
          ↓
     processRefreshQueue() - 队列化处理
          ↓
-    refreshSingleJinNang() - 创建隐藏Tab拦截数据
+    refreshSingleJinNang() - Service Worker 纯后台签名直连拉取三路接口
          ↓
-    handleInterceptedData() - 解析存储数据
+    handleInterceptedData() - 解析、融合行情与股数回溯后原子落盘
          ↓
     notifyDataUpdated() - 300ms防抖通知
          ↓
     DATA_UPDATED 消息 → sidepanel.js
          ↓
-    loadData() - 100ms防抖
+    loadData() - 80ms防抖
          ↓
     renderUIIncremental() - 增量渲染避免闪烁
 ```
@@ -118,11 +120,11 @@ background.js 创建隐藏Tab → 加载锦囊页面 → injected.js 拦截XHR/F
 扩展需要以下权限：
 - `storage` - 存储设置和缓存数据
 - `alarms` - 定时刷新功能
-- `tabs` - 创建隐藏Tab获取数据
-- `tabGroups` - 管理Tab组
+- `tabs` - 点击卡片打开雪球/锦囊页面及识别当前活动页快捷添加锦囊
 - `notifications` - 新交易通知
 - `sidePanel` - 侧边栏显示
-- `host_permissions` - 访问有看投、行情查询接口和雪球网站
+- `contextMenus` - 扩展图标右键菜单
+- `host_permissions` - 后台直连有看投接口、行情查询接口和雪球网站
 
 ## 默认监控锦囊
 

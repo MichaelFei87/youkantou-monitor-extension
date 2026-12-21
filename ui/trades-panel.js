@@ -102,108 +102,36 @@
       });
   }
 
-  function formatLatestMonthDay(recentTrades) {
-    const u = getUtils();
-    const sorted = sortTradesDesc(recentTrades);
-    for (const t of sorted) {
-      const parts = u?.getBeijingParts ? u.getBeijingParts(t.tradeTime) : null;
-      if (parts) {
-        return `${parts.month}/${parts.day}`;
-      }
-    }
-    return '';
-  }
-
   /**
-   * 生成折叠态今日交易摘要数据与 HTML
-   * @param {Array} trades 今日交易记录
-   * @param {Array} [recentTrades=[]] 最近调仓记录
+   * 统计当日实际买卖操作笔数（严格按操作笔数统计，不按股票去重）
    */
-  function summarizeTodayTrades(trades, recentTrades = []) {
-    const u = getUtils();
+  function countTodayTradeOps(trades) {
     const validToday = sortTradesDesc(trades);
-    const validRecent = sortTradesDesc(recentTrades);
-
-    if (validToday.length === 0) {
-      const latestMonthDay = formatLatestMonthDay(validRecent);
-      let recentHintHtml = '';
-      if (validRecent.length > 0) {
-        const recentText = latestMonthDay
-          ? `最近 ${latestMonthDay} (${validRecent.length}笔)`
-          : `最近 (${validRecent.length}笔)`;
-        recentHintHtml = `<span class="trades-summary-recent-hint">${escapeHtml(recentText)}</span>`;
-      }
-
-      return {
-        hasTrades: false,
-        buyCount: 0,
-        sellCount: 0,
-        totalCount: 0,
-        recentCount: validRecent.length,
-        latestMonthDay,
-        defaultExpandMode: validRecent.length > 0 ? 'recent' : 'today',
-        title: validRecent.length > 0 ? '点击展开最近交易' : '点击展开今日交易',
-        html: `<span class="trades-summary-empty">今日无调仓</span>${recentHintHtml}`,
-      };
-    }
-
-    // 严格按实际调仓操作次数（笔数）统计，而非按股票去重
-    let buyOpsCount = 0;
-    let sellOpsCount = 0;
+    let buyCount = 0;
+    let sellCount = 0;
+    let reduceCount = 0;
+    let closeCount = 0;
 
     for (const t of validToday) {
       const cat = resolveTradeCategory(t);
       if (cat === 'open' || cat === 'add') {
-        buyOpsCount += 1;
-      } else if (cat === 'reduce' || cat === 'close') {
-        sellOpsCount += 1;
+        buyCount += 1;
+      } else if (cat === 'reduce') {
+        sellCount += 1;
+        reduceCount += 1;
+      } else if (cat === 'close') {
+        sellCount += 1;
+        closeCount += 1;
       }
     }
 
-    const pills = [];
-    if (buyOpsCount > 0) {
-      pills.push(`<span class="trades-summary-pill trades-summary-buy">买入 ${buyOpsCount}笔</span>`);
-    }
-    if (sellOpsCount > 0) {
-      pills.push(`<span class="trades-summary-pill trades-summary-sell">卖出 ${sellOpsCount}笔</span>`);
-    }
-    if (pills.length === 0) {
-      pills.push(`<span class="trades-summary-pill trades-summary-neutral">${validToday.length}笔调仓</span>`);
-    }
-
-    const latest = validToday[0];
-    const latestCat = resolveTradeCategory(latest);
-    const latestClock = u?.formatShortTime ? u.formatShortTime(latest.tradeTime) : '--:--';
-    const latestAction = getActionLabel(latest, latestCat);
-    const latestStock = isDisplayableText(latest.stockName)
-      ? latest.stockName.trim()
-      : (String(latest.stockCode || latest.stockName || '未知').trim() || '未知');
-
-    const actionToneClass =
-      latestCat === 'open' || latestCat === 'add'
-        ? 'is-buy'
-        : latestCat === 'close'
-          ? 'is-close'
-          : latestCat === 'reduce'
-            ? 'is-sell'
-            : '';
-
-    const previewTitle = `${latestClock !== '--:--' ? latestClock + ' ' : ''}${latestAction} ${latestStock}`.trim();
-    const clockSpan = latestClock !== '--:--'
-      ? `<span class="trades-summary-latest-time">${escapeHtml(latestClock)}</span> `
-      : '';
-    const latestPreviewHtml = `<span class="trades-summary-latest" title="${escapeHtml(previewTitle)}"><span class="trades-summary-sep" aria-hidden="true">·</span> ${clockSpan}<span class="trades-summary-latest-action ${actionToneClass}">${escapeHtml(latestAction)}</span> <span class="trades-summary-latest-stock">${escapeHtml(latestStock)}</span></span>`;
-
     return {
-      hasTrades: true,
-      buyCount: buyOpsCount,
-      sellCount: sellOpsCount,
+      hasTrades: validToday.length > 0,
+      buyCount,
+      sellCount,
+      reduceCount,
+      closeCount,
       totalCount: validToday.length,
-      recentCount: validRecent.length,
-      latestTrade: latest,
-      defaultExpandMode: 'today',
-      title: '点击展开今日交易',
-      html: `<span class="trades-summary-dot" aria-hidden="true"></span><span class="trades-summary-prefix">今日</span> ${pills.join(' ')} ${latestPreviewHtml}`,
     };
   }
 
@@ -330,17 +258,10 @@
     const todayItems = allTrades.filter(t => (Number(t.tradeTime) || 0) >= todayStart);
     const historyItems = allTrades.filter(t => (Number(t.tradeTime) || 0) < todayStart);
 
-    const summary = summarizeTodayTrades(todayItems, allTrades);
+    const summary = countTodayTradeOps(todayItems);
     const hasToday = todayItems.length > 0;
     const totalCount = allTrades.length;
-
-    let reduceCount = 0;
-    let closeCount = 0;
-    for (const t of todayItems) {
-      const c = resolveTradeCategory(t);
-      if (c === 'reduce') reduceCount += 1;
-      else if (c === 'close') closeCount += 1;
-    }
+    const { reduceCount, closeCount } = summary;
 
     const chevronSvg =
       '<svg class="ykt-pill-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5"></path></svg>';
@@ -441,11 +362,6 @@
     );
   }
 
-  // 默认不在卡片正文中重复渲染交易记录（已收敛至卡片头部悬停时间线浮层）
-  function renderTradesSection() {
-    return '';
-  }
-
   /**
    * 交易记录浮层点击事件处理（点击任意交易卡片直达雪球对应股票）
    */
@@ -470,9 +386,8 @@
   }
 
   const tradesPanel = {
-    summarizeTodayTrades,
+    countTodayTradeOps,
     renderTradesHeaderTrigger,
-    renderTradesSection,
     renderTradeCard,
     resolveTradeCategory,
     handleTradesClick,

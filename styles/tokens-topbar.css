@@ -139,32 +139,6 @@
   --theme-btn-hover: rgba(124, 58, 237, 0.16);
 }
 
-[data-theme="green"] {
-  --theme-primary: #059669;
-  --theme-primary-light: #6ee7b7;
-  --theme-primary-dark: #047857;
-  --theme-bg-start: #ecfdf5;
-  --theme-bg-end: #d1fae5;
-  --theme-border: #a7f3d0;
-  --theme-text: #059669;
-  --theme-text-light: #10b981;
-  --theme-btn-bg: rgba(5, 150, 105, 0.1);
-  --theme-btn-hover: rgba(5, 150, 105, 0.16);
-}
-
-[data-theme="orange"] {
-  --theme-primary: #ea580c;
-  --theme-primary-light: #fdba74;
-  --theme-primary-dark: #c2410c;
-  --theme-bg-start: #fff7ed;
-  --theme-bg-end: #ffedd5;
-  --theme-border: #fed7aa;
-  --theme-text: #ea580c;
-  --theme-text-light: #f97316;
-  --theme-btn-bg: rgba(234, 88, 12, 0.1);
-  --theme-btn-hover: rgba(234, 88, 12, 0.16);
-}
-
 /* ============================================
    全局基础、等宽数字、动效与滚动条
    ============================================ */
@@ -239,14 +213,6 @@
     opacity: 0.42;
     transform: scale(0.84);
   }
-}
-
-.animate-fade-in {
-  animation: fadeIn 0.2s var(--ykt-ease);
-}
-
-.animate-slide-down {
-  animation: slideDown 0.18s var(--ykt-ease);
 }
 
 .spin {
@@ -1072,6 +1038,16 @@
   padding: 0.5px 5px;
 }
 
+.ykt-trade-alert-banner.is-sell .ykt-trade-alert-more {
+  color: #15803d;
+  background: rgba(187, 247, 208, 0.65);
+}
+
+.ykt-trade-alert-banner.is-close .ykt-trade-alert-more {
+  color: #334155;
+  background: rgba(203, 213, 225, 0.65);
+}
+
 .ykt-trade-alert-close {
   width: 20px;
   height: 20px;
@@ -1151,27 +1127,4 @@
   color: var(--ykt-text-tertiary);
   max-width: 240px;
   margin: 0;
-}
-
-.ykt-empty-action-btn {
-  margin-top: 12px;
-  height: 28px;
-  padding: 0 12px;
-  border-radius: var(--ykt-radius-pill);
-  border: 1px solid var(--ykt-border);
-  background: var(--ykt-surface-subtle);
-  color: var(--ykt-text-secondary);
-  font-size: 11.5px;
-  font-weight: 500;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  cursor: pointer;
-  transition: all var(--ykt-duration-fast) ease;
-}
-
-.ykt-empty-action-btn:hover {
-  background: var(--ykt-surface);
-  color: var(--theme-primary);
-  border-color: var(--theme-border);
 }

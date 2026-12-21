@@ -3,6 +3,11 @@
 // ============================================
 
 const CONFIG = {
+  YKT_API_BASE: 'https://yktapi.emoney.cn',
+  YKT_API_KEY: 'ykt.html',
+  YKT_API_SECRET: 'no.secret',
+  YKT_API_TIMEOUT: 12000,
+  YKT_API_MAX_RETRIES: 1,
   TENCENT_QUOTE_API: 'https://qt.gtimg.cn/q=',
   EASTMONEY_SUGGEST_API: 'https://searchapi.eastmoney.com/api/suggest/get',
   XUEQIU_STOCK_URL: 'https://xueqiu.com/S/',
@@ -16,11 +21,6 @@ const CONFIG = {
   MIN_ALARM_INTERVAL: 0.5,
   DEFAULT_POLL_INTERVAL: 1,
   DEFAULT_THEME: 'blue',
-  TAB_GROUP_NAME: '有看投锦囊刷新ing',
-  TAB_GROUP_PREFIX: '有看投·',
-  TAB_GROUP_COLOR: 'blue',
-  PAGE_LOAD_TIMEOUT: 15000,
-  DATA_WAIT_TIMEOUT: 8000,
   QUOTE_TIMEOUT: 5000,
   MAX_STOCK_META_ENTRIES: 500,
   MAX_RECENT_TRADES: 100,
@@ -36,20 +36,22 @@ let stockMetaLoaded = false;
 let stockMetaLoadPromise = null;
 let stockMetaDirty = false;
 let initPromise = null;
+const apiWarningByJinNang = new Map();
 const quoteWarningByJinNang = new Map();
-const rawInterceptArrival = new Map();
 const healAttemptAt = new Map();
 let isHealingInFlight = false;
+let cachedYktToken = null;
 
 // ============================================
 // 全局存储互斥锁 - 杜绝并发 Read-Modify-Write 覆盖与脏写
 // ============================================
 
 let storageLockChain = Promise.resolve();
+let interceptChain = Promise.resolve();
 function withStorageLock(task) {
   const next = storageLockChain.then(() => task());
   storageLockChain = next.catch((err) => {
-    console.error('[StorageLock] 事务执行异常:', err);
+    console.warn('[StorageLock] 事务执行异常:', err);
   });
   return next;
 }
@@ -146,14 +148,16 @@ async function processRefreshQueue() {
       try {
         await refreshSingleJinNang(jinNangId, jinNangName);
       } catch (error) {
-        console.error('[Queue] 刷新锦囊失败:', jinNangId, error);
+        console.warn('[Queue] 刷新锦囊失败:', jinNangId, error);
       }
 
-      // 刷新完成后通知 - 在 tab 关闭后才通知
+      // 刷新完成后通知 UI 更新状态
       notifyRefreshStatus(jinNangId, false);
 
       // 短暂延迟确保 UI 更新
-      await new Promise(r => setTimeout(r, 100));
+      await new Promise((r) => {
+        setTimeout(r, 100);
+      });
     }
   } finally {
     refreshQueue.isProcessing = false;
@@ -183,215 +187,261 @@ async function notifyRefreshStatus(jinNangId, isRefreshing) {
   chrome.runtime.sendMessage(message).catch(() => {});
 }
 
-function recordRawInterceptArrival(dataType, jinNangId) {
-  const jnKey = String(jinNangId ?? '').trim();
-  if (!jnKey || !dataType) return;
-  const entry = rawInterceptArrival.get(jnKey) || {};
-  entry[dataType] = Date.now();
-  rawInterceptArrival.set(jnKey, entry);
-}
+// ============================================
+// 纯后台签名直连有看投 API（无需创建任何标签页或标签组）
+// ============================================
 
-async function refreshSingleJinNang(jinNangId, jinNangName) {
-  console.log('[Refresh] 开始刷新锦囊:', jinNangId, jinNangName);
+// 标准 RFC 1321 MD5（Service Worker Web Crypto 不支持 MD5）
+const MD5_SHIFT_AMOUNTS = [
+  7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+  5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+  4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+  6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+];
+const MD5_K = Array.from({ length: 64 }, (_, i) => Math.floor(Math.abs(Math.sin(i + 1)) * 0x100000000) >>> 0);
 
-  const startTime = Date.now();
-  const url = 'https://youkantou.emoney.cn/jinNang/' + jinNangId;
-  let tab = null;
+function md5Hex(input) {
+  const bytes = new TextEncoder().encode(String(input ?? ''));
+  const origLen = bytes.length;
+  const paddedLen = (((origLen + 8) >> 6) + 1) << 6;
+  const padded = new Uint8Array(paddedLen);
+  padded.set(bytes);
+  padded[origLen] = 0x80;
 
-  try {
-    tab = await chrome.tabs.create({ url, active: false });
-    console.log('[Refresh] 创建Tab:', tab.id);
+  const view = new DataView(padded.buffer);
+  const bitLenLow = (origLen << 3) >>> 0;
+  const bitLenHigh = Math.floor(origLen / 0x20000000) >>> 0;
+  view.setUint32(paddedLen - 8, bitLenLow, true);
+  view.setUint32(paddedLen - 4, bitLenHigh, true);
 
-    await addTabToGroup(tab.id, jinNangName);
-    // 并行监听原始 API 报文到达与页面加载，三路报文一到齐即刻放行关 Tab，避免被慢速静态资源阻塞 15s
-    await waitForData(jinNangId, tab.id, startTime);
-  } finally {
-    if (tab) {
-      try {
-        await chrome.tabs.remove(tab.id);
-        console.log('[Refresh] 关闭Tab:', tab.id);
-      } catch (e) {}
+  let a0 = 0x67452301;
+  let b0 = 0xefcdab89;
+  let c0 = 0x98badcfe;
+  let d0 = 0x10325476;
+  const M = new Uint32Array(16);
+
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let j = 0; j < 16; j++) {
+      M[j] = view.getUint32(offset + (j << 2), true);
     }
+
+    let A = a0;
+    let B = b0;
+    let C = c0;
+    let D = d0;
+
+    for (let i = 0; i < 64; i++) {
+      let F;
+      let g;
+      if (i < 16) {
+        F = (B & C) | ((~B) & D);
+        g = i;
+      } else if (i < 32) {
+        F = (D & B) | ((~D) & C);
+        g = (5 * i + 1) & 15;
+      } else if (i < 48) {
+        F = B ^ C ^ D;
+        g = (3 * i + 5) & 15;
+      } else {
+        F = C ^ (B | (~D));
+        g = (7 * i) & 15;
+      }
+
+      const sum = (A + F + MD5_K[i] + M[g]) >>> 0;
+      const s = MD5_SHIFT_AMOUNTS[i];
+      const rotated = ((sum << s) | (sum >>> (32 - s))) >>> 0;
+      A = D;
+      D = C;
+      C = B;
+      B = (B + rotated) >>> 0;
+    }
+
+    a0 = (a0 + A) >>> 0;
+    b0 = (b0 + B) >>> 0;
+    c0 = (c0 + C) >>> 0;
+    d0 = (d0 + D) >>> 0;
   }
 
-  // 等待已接收到的拦截数据包解析与落盘完成，确保状态一致性
-  try {
-    await interceptChain;
-  } catch (_) {}
-  console.log('[Refresh] 锦囊刷新完成:', jinNangId);
+  const out = new Uint8Array(16);
+  const outView = new DataView(out.buffer);
+  outView.setUint32(0, a0, true);
+  outView.setUint32(4, b0, true);
+  outView.setUint32(8, c0, true);
+  outView.setUint32(12, d0, true);
+
+  let hex = '';
+  for (let i = 0; i < 16; i++) {
+    hex += out[i].toString(16).padStart(2, '0');
+  }
+  return hex;
 }
 
-function waitForData(jinNangId, tabId = null, refreshStartTime = Date.now()) {
-  return new Promise((resolve) => {
-    const startTime = refreshStartTime;
-    const jnKey = String(jinNangId);
-    let finished = false;
-    let interval = null;
+function generateNonce() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}-${Math.random().toString(16).slice(2)}`;
+}
 
-    const finish = () => {
-      if (finished) return;
-      finished = true;
-      clearTimeout(maxTimeout);
-      if (interval) clearInterval(interval);
-      if (tabId !== null && chrome.tabs.onRemoved) {
-        chrome.tabs.onRemoved.removeListener(onRemoved);
-      }
-      resolve();
-    };
+function buildYktSignedHeaders(yktToken = '', extraHeaders = {}) {
+  const timestamp = String(Date.now());
+  const nonce = generateNonce();
+  const sign = md5Hex(`${nonce}${timestamp}${CONFIG.YKT_API_SECRET}`);
+  return {
+    'Content-Type': 'application/json',
+    'Accept': 'application/json, text/plain, */*',
+    'Emapp-ApiKey': CONFIG.YKT_API_KEY,
+    'Emapp-Timestamp': timestamp,
+    'Emapp-Nonce': nonce,
+    'Emapp-Sign': sign,
+    'Ykt-Token': yktToken || '',
+    ...extraHeaders,
+  };
+}
 
-    const onRemoved = (removedTabId) => {
-      if (removedTabId === tabId) finish();
-    };
+async function getSavedYktToken() {
+  if (cachedYktToken !== null) return cachedYktToken;
+  try {
+    const data = await chrome.storage.local.get(['yktAuthToken']);
+    cachedYktToken = typeof data.yktAuthToken === 'string' ? data.yktAuthToken.trim() : '';
+  } catch (_) {
+    cachedYktToken = '';
+  }
+  return cachedYktToken;
+}
 
-    if (tabId !== null && chrome.tabs.onRemoved) {
-      chrome.tabs.onRemoved.addListener(onRemoved);
-    }
-
-    // 总兜底超时（覆盖首屏脚本下载 + 数据请求）
-    const maxTimeout = setTimeout(finish, CONFIG.PAGE_LOAD_TIMEOUT);
-
-    const checkRawArrival = () => {
-      const rec = rawInterceptArrival.get(jnKey);
-      if (!rec) return false;
-
-      const arrivedTimes = [
-        rec.Summary,
-        rec.RepoList,
-        rec.TradePage,
-      ].filter(ts => typeof ts === 'number' && ts >= startTime);
-
-      if (arrivedTimes.length === 0) return false;
-
-      const hasAllThree = arrivedTimes.length === 3;
-      const hasTradesAndRepo = (rec.TradePage >= startTime) && (rec.RepoList >= startTime);
-      const firstArrivedAt = Math.min(...arrivedTimes);
-
-      // 三路原始报文全部到达立即放行关 Tab；若仅部分到达则给足 4500ms 等待其余接口
-      if (hasAllThree || (hasTradesAndRepo && Date.now() - firstArrivedAt >= 1200) || Date.now() - firstArrivedAt >= 4500) {
-        finish();
-        return true;
-      }
-      return false;
-    };
-
-    if (!checkRawArrival()) {
-      interval = setInterval(checkRawArrival, 200);
+async function saveYktToken(rawToken) {
+  const normalized = typeof rawToken === 'string' ? rawToken.trim().slice(0, 2048) : '';
+  if (cachedYktToken === normalized) return;
+  cachedYktToken = normalized;
+  await withStorageLock(async () => {
+    if (normalized) {
+      await chrome.storage.local.set({ yktAuthToken: normalized });
+    } else {
+      await chrome.storage.local.remove('yktAuthToken');
     }
   });
 }
 
-// ============================================
-// Tab Group 管理
-// ============================================
+async function fetchYktApi(
+  path,
+  payload,
+  { extraHeaders = {}, yktToken = '', retriedWithoutToken = false, attempt = 0 } = {}
+) {
+  const url = `${CONFIG.YKT_API_BASE}${path}`;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), CONFIG.YKT_API_TIMEOUT);
 
-let cachedTabGroupId = null;
+  let shouldRetryTransient = false;
+  let result = null;
 
-function formatTabGroupTitle(jinNangName) {
-  return jinNangName ? `${CONFIG.TAB_GROUP_PREFIX}${jinNangName}` : CONFIG.TAB_GROUP_NAME;
-}
-
-function hasExtensionGroupTitle(title) {
-  if (typeof title !== 'string') return false;
-  return title === CONFIG.TAB_GROUP_NAME || title.startsWith(CONFIG.TAB_GROUP_PREFIX);
-}
-
-async function getSavedTabGroupId() {
-  if (cachedTabGroupId !== null) return cachedTabGroupId;
   try {
-    if (chrome.storage.session) {
-      const data = await chrome.storage.session.get(['managedTabGroupId']);
-      if (typeof data.managedTabGroupId === 'number') {
-        cachedTabGroupId = data.managedTabGroupId;
-      }
-    }
-  } catch (e) {}
-  return cachedTabGroupId;
-}
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: buildYktSignedHeaders(yktToken, extraHeaders),
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
 
-async function saveTabGroupId(groupId) {
-  cachedTabGroupId = groupId;
-  try {
-    if (chrome.storage.session) {
-      if (groupId === null) {
-        await chrome.storage.session.remove('managedTabGroupId');
-      } else {
-        await chrome.storage.session.set({ managedTabGroupId: groupId });
-      }
-    }
-  } catch (e) {}
-}
-
-async function isSafeExtensionTabGroup(group, currentTabId) {
-  if (!group || typeof group.id !== 'number') return false;
-  try {
-    const tabsInGroup = await chrome.tabs.query({ groupId: group.id });
-    return tabsInGroup.every(t =>
-      t.id === currentTabId ||
-      !t.url ||
-      t.url === 'about:blank' ||
-      t.url.startsWith(CONFIG.YOUKANTOU_URL)
-    );
-  } catch (e) {
-    return false;
-  }
-}
-
-async function addTabToGroup(tabId, jinNangName) {
-  try {
-    const tab = await chrome.tabs.get(tabId);
-    const groupTitle = formatTabGroupTitle(jinNangName);
-    const savedGroupId = await getSavedTabGroupId();
-
-    // 1. 优先尝试复用已记录且归属本扩展的 groupId
-    if (savedGroupId !== null) {
-      try {
-        const groupInfo = await chrome.tabGroups.get(savedGroupId);
-        if (groupInfo.windowId === tab.windowId && await isSafeExtensionTabGroup(groupInfo, tabId)) {
-          await chrome.tabs.group({ tabIds: tabId, groupId: savedGroupId });
-          await chrome.tabGroups.update(savedGroupId, {
-            title: groupTitle,
-            color: CONFIG.TAB_GROUP_COLOR,
-          });
-          console.log('[TabGroup] 复用已记录的专属组ID:', savedGroupId);
-          return;
-        }
-      } catch (e) {
-        // 已记录的组已关闭或不存在
-      }
-      await saveTabGroupId(null);
-    }
-
-    // 2. 按专属标题前缀 + 组内Tab域名双重校验查找扩展自建组，绝不误用用户自建同色标签组
-    const allGroups = await chrome.tabGroups.query({ windowId: tab.windowId });
-    let matchedGroup = null;
-    for (const candidate of allGroups) {
-      if (hasExtensionGroupTitle(candidate.title) && await isSafeExtensionTabGroup(candidate, tabId)) {
-        matchedGroup = candidate;
-        break;
-      }
-    }
-
-    if (matchedGroup) {
-      await chrome.tabs.group({ tabIds: tabId, groupId: matchedGroup.id });
-      await chrome.tabGroups.update(matchedGroup.id, {
-        title: groupTitle,
-        color: CONFIG.TAB_GROUP_COLOR,
-      });
-      await saveTabGroupId(matchedGroup.id);
-      console.log('[TabGroup] 加入现有专属组:', matchedGroup.id);
+    if (!response.ok) {
+      shouldRetryTransient = response.status >= 500 && attempt < CONFIG.YKT_API_MAX_RETRIES;
+      result = { ok: false, error: `有看投接口返回 HTTP ${response.status}` };
     } else {
-      const newGroupId = await chrome.tabs.group({ tabIds: tabId });
-      await chrome.tabGroups.update(newGroupId, {
-        title: groupTitle,
-        color: CONFIG.TAB_GROUP_COLOR,
-        collapsed: true,
-      });
-      await saveTabGroupId(newGroupId);
-      console.log('[TabGroup] 创建新专属组:', newGroupId);
+      const data = await response.json();
+      const resultCode = data?.result?.code;
+
+      // 22200 / 22208 表示登录态 Token 过期：自动清理并降级为匿名直连重试一次
+      if ((resultCode === 22200 || resultCode === 22208) && yktToken && !retriedWithoutToken) {
+        console.warn('[YktApi] 检测到登录 Token 失效，清除后降级为匿名重试:', path, resultCode);
+        await saveYktToken('');
+        clearTimeout(timeoutId);
+        return fetchYktApi(path, payload, { extraHeaders, yktToken: '', retriedWithoutToken: true, attempt });
+      }
+
+      if (resultCode !== 0 || !data?.detail) {
+        const msg = data?.result?.msg || `接口业务异常 (code=${resultCode ?? 'unknown'})`;
+        result = { ok: false, code: resultCode, error: msg, data };
+      } else {
+        result = { ok: true, data };
+      }
     }
-  } catch (e) {
-    console.error('[TabGroup] 添加Tab到组失败:', e);
+  } catch (error) {
+    const isAbort = error?.name === 'AbortError';
+    shouldRetryTransient = attempt < CONFIG.YKT_API_MAX_RETRIES;
+    result = {
+      ok: false,
+      error: isAbort ? '有看投接口请求超时，请检查网络连接' : (error?.message || '有看投接口请求失败'),
+    };
+  } finally {
+    clearTimeout(timeoutId);
   }
+
+  if (shouldRetryTransient) {
+    await new Promise((r) => {
+      setTimeout(r, 400 * (attempt + 1));
+    });
+    return fetchYktApi(path, payload, {
+      extraHeaders,
+      yktToken,
+      retriedWithoutToken,
+      attempt: attempt + 1,
+    });
+  }
+
+  return result;
+}
+
+async function refreshSingleJinNang(jinNangId, jinNangName) {
+  const jnId = String(jinNangId ?? '').trim();
+  if (!jnId) return;
+  console.log('[Refresh] 开始后台直连刷新锦囊:', jnId, jinNangName);
+
+  const yktToken = await getSavedYktToken();
+  const [summaryRes, repoRes, tradeRes] = await Promise.all([
+    fetchYktApi('/JinNang/Data/Summary', { jinNangId: jnId }, { yktToken }),
+    fetchYktApi('/JinNang/Data/RepoList', { jinNangId: jnId }, { yktToken }),
+    fetchYktApi(
+      '/JinNang/Data/TradePage',
+      { jinNangId: jnId, Filter: 1, direction: 0 },
+      { extraHeaders: { 'Ykt-ViewState': '' }, yktToken }
+    ),
+  ]);
+
+  const failures = [];
+  if (summaryRes.ok) {
+    enqueueInterceptedData('Summary', jnId, summaryRes.data);
+  } else {
+    failures.push(`Summary: ${summaryRes.error}`);
+  }
+
+  if (repoRes.ok) {
+    enqueueInterceptedData('RepoList', jnId, repoRes.data);
+  } else {
+    failures.push(`RepoList: ${repoRes.error}`);
+  }
+
+  if (tradeRes.ok) {
+    enqueueInterceptedData('TradePage', jnId, tradeRes.data);
+  } else {
+    failures.push(`TradePage: ${tradeRes.error}`);
+  }
+
+  if (!repoRes.ok || !tradeRes.ok) {
+    const primaryError = repoRes.error || tradeRes.error || summaryRes.error || '有看投接口请求失败，请检查网络连接';
+    apiWarningByJinNang.set(jnId, primaryError);
+    console.warn('[Refresh] 锦囊核心接口拉取失败:', jnId, failures.join(' | '));
+  } else {
+    apiWarningByJinNang.delete(jnId);
+    if (failures.length > 0) {
+      console.warn('[Refresh] 锦囊部分接口拉取失败:', jnId, failures.join(' | '));
+    }
+  }
+
+  // 等待已接收的数据包解析与落盘完成，确保状态一致性
+  try {
+    await interceptChain;
+  } catch (_) {}
+  console.log('[Refresh] 锦囊后台刷新完成:', jnId);
 }
 
 // ============================================
@@ -402,10 +452,9 @@ async function ensureInitialized({ resetAlarm = false } = {}) {
   if (!initPromise) {
     initPromise = (async () => {
       await initializeStorage();
-      await loadThemeColor();
       await ensureStockMetaLoaded();
       await syncActionBadgeFromStorage();
-      if (chrome.alarms?.get) {
+      if (!resetAlarm && chrome.alarms?.get) {
         const existingAlarm = await chrome.alarms.get(ALARM_NAME);
         if (!existingAlarm) {
           await setupAlarm();
@@ -413,7 +462,7 @@ async function ensureInitialized({ resetAlarm = false } = {}) {
       }
     })().catch((e) => {
       initPromise = null;
-      console.error('[Init] Service Worker 初始化失败:', e);
+      console.warn('[Init] Service Worker 初始化失败:', e);
     });
   }
   await initPromise;
@@ -423,54 +472,73 @@ async function ensureInitialized({ resetAlarm = false } = {}) {
 }
 
 chrome.runtime.onInstalled.addListener(async () => {
-  console.log('有看投锦囊监控已安装');
-  createContextMenus();
-  await ensureInitialized({ resetAlarm: true });
-  // 遵循周末及非交易时段不自动刷新的规则
-  await triggerFullRefresh({ force: false });
+  try {
+    console.log('有看投锦囊监控已安装');
+    createContextMenus();
+    await ensureInitialized({ resetAlarm: true });
+    // 遵循周末及非交易时段不自动刷新的规则
+    await triggerFullRefresh({ force: false });
+  } catch (e) {
+    console.warn('[onInstalled] 执行异常:', e);
+  }
 });
 
 chrome.runtime.onStartup.addListener(async () => {
-  console.log('有看投锦囊监控已启动');
-  await ensureInitialized({ resetAlarm: true });
+  try {
+    console.log('有看投锦囊监控已启动');
+    await ensureInitialized({ resetAlarm: true });
+    // 浏览器重启后清除上次会话残留的历史接口错误，避免休市期间长期挂红告警
+    await updateServerHealth({ ok: true });
+  } catch (e) {
+    console.warn('[onStartup] 执行异常:', e);
+  }
 });
 
-// 加载保存的主题颜色
-async function loadThemeColor() {
-  const data = await chrome.storage.local.get(['theme']);
-  const theme = data.theme || CONFIG.DEFAULT_THEME;
-  const tabGroupColorMap = {
-    'slate': 'grey',
-    'purple': 'purple',
-    'blue': 'blue',
-    'teal': 'cyan',
-    'green': 'green',
-    'orange': 'orange',
-  };
-  CONFIG.TAB_GROUP_COLOR = tabGroupColorMap[theme] || 'blue';
-}
-
 chrome.action.onClicked.addListener((tab) => {
-  chrome.sidePanel.open({ windowId: tab.windowId });
+  if (tab?.windowId !== undefined) {
+    chrome.sidePanel?.open?.({ windowId: tab.windowId })?.catch?.(() => {});
+  }
 });
 
 function createContextMenus() {
+  if (!chrome?.contextMenus?.create) return;
+  const swallowLastError = () => {
+    void chrome.runtime?.lastError;
+  };
   const registerItems = () => {
-    chrome.contextMenus.create({ id: 'openSidePanel', title: '打开锦囊监控', contexts: ['action'] });
-    chrome.contextMenus.create({ id: 'forceRefresh', title: '立即刷新数据', contexts: ['action'] });
+    try {
+      chrome.contextMenus.create(
+        { id: 'openSidePanel', title: '打开锦囊监控', contexts: ['action'] },
+        swallowLastError
+      );
+      chrome.contextMenus.create(
+        { id: 'forceRefresh', title: '立即刷新数据', contexts: ['action'] },
+        swallowLastError
+      );
+    } catch (_) {}
   };
   if (chrome.contextMenus.removeAll) {
-    chrome.contextMenus.removeAll(() => registerItems());
+    chrome.contextMenus.removeAll(() => {
+      void chrome.runtime?.lastError;
+      registerItems();
+    });
   } else {
     registerItems();
   }
 }
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
-  if (info.menuItemId === 'openSidePanel') {
-    chrome.sidePanel.open({ windowId: tab.windowId });
-  } else if (info.menuItemId === 'forceRefresh') {
-    await triggerFullRefresh({ force: true });
+  try {
+    if (info.menuItemId === 'openSidePanel') {
+      if (tab?.windowId !== undefined) {
+        await chrome.sidePanel?.open?.({ windowId: tab.windowId })?.catch?.(() => {});
+      }
+    } else if (info.menuItemId === 'forceRefresh') {
+      await ensureInitialized();
+      await triggerFullRefresh({ force: true });
+    }
+  } catch (e) {
+    console.warn('[contextMenus] 处理异常:', e);
   }
 });
 
@@ -584,22 +652,32 @@ function pruneCostBasisCache(rawCostCache, validJinNangIds = null) {
 }
 
 async function setupAlarm() {
-  const data = await chrome.storage.local.get(['settings']);
-  const rawInterval = Number(data.settings?.pollInterval);
-  const interval = Number.isFinite(rawInterval) && rawInterval > 0 ? rawInterval : CONFIG.DEFAULT_POLL_INTERVAL;
-  await chrome.alarms.clear(ALARM_NAME);
-  chrome.alarms.create(ALARM_NAME, { periodInMinutes: Math.max(interval, CONFIG.MIN_ALARM_INTERVAL) });
-  console.log('已设置轮询间隔: ' + interval + ' 分钟');
+  try {
+    const data = await chrome.storage.local.get(['settings']);
+    const rawInterval = Number(data.settings?.pollInterval);
+    const interval = Number.isFinite(rawInterval) && rawInterval > 0 ? rawInterval : CONFIG.DEFAULT_POLL_INTERVAL;
+    await chrome.alarms.clear(ALARM_NAME);
+    await chrome.alarms.create(ALARM_NAME, { periodInMinutes: Math.max(interval, CONFIG.MIN_ALARM_INTERVAL) });
+    console.log('已设置轮询间隔: ' + interval + ' 分钟');
+  } catch (e) {
+    console.warn('[Alarm] 设置定时轮询失败:', e);
+  }
 }
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
-  if (alarm.name === ALARM_NAME) {
-    await ensureInitialized();
-    if (refreshQueue.isProcessing || refreshQueue.queue.length > 0) {
-      console.log('[Alarm] 队列未清空，跳过本次刷新周期');
-      return;
+  try {
+    if (alarm.name === ALARM_NAME) {
+      await ensureInitialized();
+      // 跨日后及时自动归零昨日未读交易角标
+      await syncActionBadgeFromStorage();
+      if (refreshQueue.isProcessing || refreshQueue.queue.length > 0) {
+        console.log('[Alarm] 队列未清空，跳过本次刷新周期');
+        return;
+      }
+      await triggerFullRefresh();
     }
-    await triggerFullRefresh();
+  } catch (e) {
+    console.warn('[Alarm] 定时任务执行异常:', e);
   }
 });
 
@@ -679,12 +757,17 @@ function parseSummary(data) {
   }
   
   const d = detail;
+  const authorName = typeof d.authorName === 'string' ? d.authorName.trim() : '';
+  const jinNangName = typeof d.jinNangName === 'string' ? d.jinNangName.trim() : '';
+  const fullName = authorName && jinNangName ? `${authorName}的${jinNangName}` : jinNangName;
   const result = {
     // 基本信息
-    name: d.jinNangName || '',
+    name: jinNangName,
+    authorName,
+    fullName,
     intro: d.jinNangIntro || '',
     
-    // 资产信息（API返回单位是分，需要除以10000转为万元显示）
+    // 资产信息（API返回单位为万分之一元，除以10000转为元）
     totalAsset: (d.totalAmount || 0) / 10000,           // 总资产（元）
     marketValue: (d.marketValueAmount || 0) / 10000,    // 市值（元）
     available: (d.avaliableAmount || 0) / 10000,        // 可用（元）
@@ -811,7 +894,8 @@ function estimatePortfolioTotalAsset(summary, positions) {
 function reconcileTradesWithPortfolio(allTrades, positions, summary = null, positionsFetchedAt = 0) {
   if (!Array.isArray(allTrades) || allTrades.length === 0) return;
 
-  const hasPositionsSnapshot = Array.isArray(positions) && positions.length > 0;
+  // 只要 RepoList 曾抓取过（positionsFetchedAt > 0）或存在持仓条目，空数组 [] 也代表真实空仓快照
+  const hasPositionsSnapshot = Array.isArray(positions) && (positions.length > 0 || (Number(positionsFetchedAt) || 0) > 0);
   const totalAssetYuan = estimatePortfolioTotalAsset(summary, positions);
 
   // 按股票代码分组归集
@@ -1048,6 +1132,25 @@ function findLatestCloseTrade(shortCode, allTrades) {
   return null;
 }
 
+function resolveIsClearedToday(closeTrade, allTrades, positionsFetchedAt, todayStart) {
+  if (closeTrade?.tradeTime && Number(closeTrade.tradeTime) > 0) {
+    return Number(closeTrade.tradeTime) >= todayStart;
+  }
+  const hasKnownTrades = Array.isArray(allTrades) && allTrades.length > 0;
+  if (!hasKnownTrades) {
+    return (Number(positionsFetchedAt) || 0) >= todayStart;
+  }
+  // 仅当已知流水全在今日（可能因当日超10笔导致更早清仓记录翻页截断）时，回退信任今日持仓快照
+  let oldestTradeTime = Infinity;
+  for (const t of allTrades) {
+    const ts = Number(t?.tradeTime);
+    if (Number.isFinite(ts) && ts > 0 && ts < oldestTradeTime) {
+      oldestTradeTime = ts;
+    }
+  }
+  return oldestTradeTime >= todayStart && (Number(positionsFetchedAt) || 0) >= todayStart;
+}
+
 function reconcilePositionsWithTrades(positions, allTrades, jnCostCache = {}, summary = null, positionsFetchedAt = 0) {
   if (Array.isArray(allTrades) && allTrades.length > 0) {
     reconcileTradesWithPortfolio(allTrades, positions, summary, positionsFetchedAt);
@@ -1076,7 +1179,7 @@ function reconcilePositionsWithTrades(positions, allTrades, jnCostCache = {}, su
       if (hasTodayClose && closeTrade.pl && isUnmaskedValue(String(closeTrade.pl))) {
         pos.closedPlScale = String(closeTrade.pl).trim();
       }
-      pos.isClearedToday = hasTodayClose || (Number(positionsFetchedAt) || 0) >= todayStart;
+      pos.isClearedToday = resolveIsClearedToday(closeTrade, allTrades, positionsFetchedAt, todayStart);
       continue;
     }
 
@@ -1480,7 +1583,7 @@ async function ensureStockMetaLoaded() {
         }
         stockMetaLoaded = true;
       } catch (e) {
-        console.error('[StockMeta] 加载缓存失败:', e);
+        console.warn('[StockMeta] 加载缓存失败:', e);
       } finally {
         stockMetaLoadPromise = null;
       }
@@ -1491,6 +1594,9 @@ async function ensureStockMetaLoaded() {
 
 async function persistStockMetaCache() {
   if (!stockMetaDirty) return;
+  if (!stockMetaLoaded) {
+    await ensureStockMetaLoaded();
+  }
   stockMetaDirty = false;
   return withStorageLock(async () => {
     try {
@@ -1513,7 +1619,7 @@ async function persistStockMetaCache() {
       await chrome.storage.local.set({ stockMetaCache: toSave });
     } catch (e) {
       stockMetaDirty = true;
-      console.error('[StockMeta] 保存缓存失败:', e);
+      console.warn('[StockMeta] 保存缓存失败:', e);
     }
   });
 }
@@ -1531,7 +1637,7 @@ function parseTencentQuoteText(text) {
     const secType = (fields[61] || '').trim();
     if (secType === 'ZS') continue; // 排除指数（如 sh000001 上证指数）
 
-    const name = fields[1].trim();
+    const name = fields[1].trim().replace(/\s+/g, '');
     if (!name) continue;
 
     const rawCurrent = parseFloat(fields[3]);
@@ -1585,11 +1691,10 @@ async function fetchTencentQuotesBatch(fullCodes) {
   for (let i = 0; i < uniqueSymbols.length; i += chunkSize) {
     const chunk = uniqueSymbols.slice(i, i + chunkSize);
     const url = CONFIG.TENCENT_QUOTE_API + chunk.join(',');
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), CONFIG.QUOTE_TIMEOUT);
     try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), CONFIG.QUOTE_TIMEOUT);
       const response = await fetch(url, { signal: controller.signal });
-      clearTimeout(timeoutId);
 
       if (!response.ok) {
         ok = false;
@@ -1601,7 +1706,9 @@ async function fetchTencentQuotesBatch(fullCodes) {
       Object.assign(allQuotes, parseTencentQuoteText(text));
     } catch (error) {
       ok = false;
-      console.error('[TencentQuote] 请求失败:', error);
+      console.warn('[TencentQuote] 请求失败:', error?.message || error);
+    } finally {
+      clearTimeout(timeoutId);
     }
   }
 
@@ -1609,12 +1716,11 @@ async function fetchTencentQuotesBatch(fullCodes) {
 }
 
 async function fetchStockInfoFromEastmoney(shortCode) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), CONFIG.QUOTE_TIMEOUT);
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), CONFIG.QUOTE_TIMEOUT);
     const url = `${CONFIG.EASTMONEY_SUGGEST_API}?input=${encodeURIComponent(shortCode)}&type=14&count=5`;
     const response = await fetch(url, { signal: controller.signal });
-    clearTimeout(timeoutId);
 
     if (!response.ok) return null;
     const data = await response.json();
@@ -1633,12 +1739,14 @@ async function fetchStockInfoFromEastmoney(shortCode) {
     const fullCode = prefix + shortCode;
     upsertStockMeta(shortCode, {
       code: fullCode,
-      name: hit.Name.trim(),
+      name: hit.Name.trim().replace(/\s+/g, ''),
     });
     return stockInfoCache[shortCode] || null;
   } catch (error) {
-    console.error('[EastmoneySuggest] 请求失败:', shortCode, error);
+    console.warn('[EastmoneySuggest] 请求失败:', shortCode, error?.message || error);
     return null;
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
@@ -1747,6 +1855,7 @@ function getNotificationPermissionLevel() {
     }
     try {
       chrome.notifications.getPermissionLevel((level) => {
+        void chrome.runtime?.lastError;
         resolve(level || 'granted');
       });
     } catch (_) {
@@ -1807,6 +1916,16 @@ async function createSystemNotification({ notificationId, title, message }) {
     : 'images/icon-128.png';
 
   return new Promise((resolve) => {
+    let settled = false;
+    let fallbackTimer = null;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      if (fallbackTimer !== null) clearTimeout(fallbackTimer);
+      resolve(ok);
+    };
+    fallbackTimer = setTimeout(() => finish(false), 5000);
+
     try {
       // 注意：不设置 requireInteraction: true，避免 macOS Chrome 将通知路由至未授权的 Helper (Alerts) 子进程导致被系统静默丢弃
       chrome.notifications.create(
@@ -1820,16 +1939,16 @@ async function createSystemNotification({ notificationId, title, message }) {
         },
         () => {
           if (chrome.runtime?.lastError) {
-            console.error('[通知] 系统通知创建失败:', chrome.runtime.lastError.message);
-            resolve(false);
+            console.warn('[通知] 系统通知创建失败:', chrome.runtime.lastError.message);
+            finish(false);
           } else {
-            resolve(true);
+            finish(true);
           }
         }
       );
     } catch (error) {
-      console.error('[通知] 系统通知异常:', error);
-      resolve(false);
+      console.warn('[通知] 系统通知异常:', error);
+      finish(false);
     }
   });
 }
@@ -1895,15 +2014,21 @@ async function dispatchTradeAlerts(pendingNotifications) {
 }
 
 chrome.notifications.onClicked.addListener(async (notificationId) => {
-  chrome.notifications.clear(notificationId);
-  if (typeof notificationId === 'string' && notificationId.startsWith('ykt-trade::')) {
-    const parts = notificationId.split('::');
-    const stockCode = decodeURIComponent(parts[1] || '');
-    const alertId = parts[2] || null;
-    await clearUnreadAlerts(alertId);
-    if (stockCode) {
-      await openStockPage(stockCode);
+  try {
+    chrome.notifications.clear(notificationId, () => {
+      void chrome.runtime?.lastError;
+    });
+    if (typeof notificationId === 'string' && notificationId.startsWith('ykt-trade::')) {
+      const parts = notificationId.split('::');
+      const stockCode = decodeURIComponent(parts[1] || '');
+      const alertId = parts[2] || null;
+      await clearUnreadAlerts(alertId);
+      if (stockCode) {
+        await openStockPage(stockCode);
+      }
     }
+  } catch (e) {
+    console.warn('[通知] 点击处理异常:', e);
   }
 });
 
@@ -1916,13 +2041,15 @@ async function syncServerHealthFromMap() {
   const validIds = new Set((data.jinNangList || []).map(jn => String(jn.id)));
   let activeWarning = null;
 
-  for (const [jnId, msg] of quoteWarningByJinNang.entries()) {
-    if (!validIds.has(String(jnId))) {
-      quoteWarningByJinNang.delete(jnId);
-      continue;
-    }
-    if (msg && !activeWarning) {
-      activeWarning = msg;
+  for (const warningMap of [apiWarningByJinNang, quoteWarningByJinNang]) {
+    for (const [jnId, msg] of warningMap.entries()) {
+      if (!validIds.has(String(jnId))) {
+        warningMap.delete(jnId);
+        continue;
+      }
+      if (msg && !activeWarning) {
+        activeWarning = msg;
+      }
     }
   }
 
@@ -1949,41 +2076,54 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 async function handleMessage(message, sender, sendResponse) {
+  let replied = false;
+  const safeReply = (payload) => {
+    if (replied) return;
+    replied = true;
+    try {
+      sendResponse(payload);
+    } catch (_) {}
+  };
+
   try {
+    if (!message || typeof message !== 'object') {
+      safeReply({ error: 'Invalid message' });
+      return;
+    }
     await ensureInitialized();
     switch (message.type) {
       case 'GET_DATA':
-        sendResponse(await getAllData());
+        safeReply(await getAllData());
         break;
       case 'UPDATE_SETTINGS':
         await updateSettings(message.settings);
-        sendResponse({ success: true });
+        safeReply({ success: true });
         break;
       case 'ADD_JINNANG':
-        sendResponse(await addJinNang(message.jinNangId));
+        safeReply(await addJinNang(message.jinNangId));
         break;
       case 'REMOVE_JINNANG':
         await removeJinNang(message.jinNangId);
-        sendResponse({ success: true });
+        safeReply({ success: true });
         break;
       case 'REORDER_JINNANG':
-        sendResponse(await reorderJinNangList(message.orderedIds));
+        safeReply(await reorderJinNangList(message.orderedIds));
         break;
       case 'FORCE_REFRESH':
         await triggerFullRefresh({ force: true });
-        sendResponse({ success: true });
+        safeReply({ success: true });
         break;
       case 'REFRESH_SINGLE':
         addToRefreshQueue(message.jinNangId, { force: true });
-        sendResponse({ success: true });
+        safeReply({ success: true });
         break;
       case 'OPEN_STOCK_PAGE':
         await openStockPage(message.stockCode);
-        sendResponse({ success: true });
+        safeReply({ success: true });
         break;
       case 'CLEAR_UNREAD_ALERTS': {
         const remaining = await clearUnreadAlerts(message.alertId || null);
-        sendResponse({ success: true, unreadTradeAlerts: remaining });
+        safeReply({ success: true, unreadTradeAlerts: remaining });
         break;
       }
       case 'TEST_NOTIFICATION': {
@@ -1993,44 +2133,46 @@ async function handleMessage(message, sender, sendResponse) {
           title: '有看投锦囊监控 · 通知测试',
           message: '系统通知通道正常，盘中新调仓将实时推送提醒',
         });
-        sendResponse({ success: sent && perm === 'granted', permissionLevel: perm });
+        safeReply({ success: sent && perm === 'granted', permissionLevel: perm });
         break;
       }
       case 'CONTENT_SCRIPT_READY':
-        sendResponse({ success: true });
+        safeReply({ success: true });
+        break;
+      case 'SYNC_YKT_TOKEN':
+        await saveYktToken(message.token);
+        safeReply({ success: true });
         break;
       case 'API_DATA_INTERCEPTED':
-        recordRawInterceptArrival(message.dataType, message.jinNangId);
         await enqueueInterceptedData(message.dataType, message.jinNangId, message.data);
-        sendResponse({ success: true });
+        safeReply({ success: true });
         break;
       case 'UPDATE_COLLAPSED_IDS':
         await updateCollapsedIds(message.collapsedIds);
-        sendResponse({ success: true });
+        safeReply({ success: true });
         break;
+      case 'UPDATE_THEME':
       case 'UPDATE_TAB_GROUP_COLOR':
-        CONFIG.TAB_GROUP_COLOR = message.color || 'blue';
         if (message.theme) {
           await withStorageLock(() => chrome.storage.local.set({ theme: String(message.theme) }));
           notifyDataUpdated();
         }
-        sendResponse({ success: true });
+        safeReply({ success: true });
         break;
       default:
-        sendResponse({ error: 'Unknown message type' });
+        safeReply({ error: 'Unknown message type' });
     }
   } catch (error) {
-    console.error('处理消息失败:', error);
-    sendResponse({ error: error.message });
+    console.warn('[Message] 处理消息失败:', message?.type, error);
+    safeReply({ error: error?.message || 'Internal error' });
   }
 }
 
 // 串行化处理拦截响应，网络拉取在存储锁外完成，落盘阶段通过全局存储锁原子提交
-let interceptChain = Promise.resolve();
 function enqueueInterceptedData(dataType, jinNangId, data) {
   interceptChain = interceptChain
     .then(() => handleInterceptedData(dataType, jinNangId, data))
-    .catch((error) => console.error('[Intercept] 处理拦截数据失败:', error));
+    .catch((error) => console.warn('[Intercept] 处理拦截数据失败:', error));
   return interceptChain;
 }
 
@@ -2204,6 +2346,11 @@ async function handleInterceptedData(dataType, jinNangId, data) {
       entry.summary = parsedSummary;
       entry.fetchedAt = now;
       entry.summaryFetchedAt = now;
+      // 针对尚未产生交易记录的新锦囊，用 Summary 中的作者名+锦囊名补全占位名称
+      if (parsedSummary.fullName && (!jinNang.name || jinNang.name === `锦囊 ${jnId}`)) {
+        jinNang.name = parsedSummary.fullName;
+        patch.jinNangList = jinNangList;
+      }
       if (Array.isArray(entry.recentTrades) && entry.recentTrades.length > 0) {
         reconcileTradesWithPortfolio(
           entry.recentTrades,
@@ -2416,7 +2563,7 @@ function scheduleBackgroundHeal(symbols) {
         notifyDataUpdated();
       }
     } catch (e) {
-      console.error('[Heal] 后台缓存自愈异常:', e);
+      console.warn('[Heal] 后台缓存自愈异常:', e);
     } finally {
       isHealingInFlight = false;
     }
@@ -2477,9 +2624,9 @@ async function getAllData() {
         if (pos.isCleared || (pos.weight || 0) === 0) {
           const closeTrade = findLatestCloseTrade(shortCode, allRecent);
           const hasTodayClose = Boolean(closeTrade?.tradeTime && closeTrade.tradeTime >= todayStart);
-          const isClearedToday = hasTodayClose || positionsFetchedAt >= todayStart;
+          const isClearedToday = resolveIsClearedToday(closeTrade, allRecent, positionsFetchedAt, todayStart);
 
-          // 严格保证仅展示今日清仓标的（跨夜/周末未刷新缓存中的旧清仓项自动过滤）
+          // 严格保证仅展示今日清仓标的（跨夜/周末未刷新或手动刷新缓存中的旧清仓项自动过滤）
           if (!isClearedToday) {
             continue;
           }
@@ -2533,9 +2680,13 @@ async function getAllData() {
     }
   }
 
-  const unreadTradeAlerts = Array.isArray(data.unreadTradeAlerts)
-    ? data.unreadTradeAlerts.filter(a => a && (Number(a.tradeTime) || 0) >= todayStart)
-    : [];
+  const rawAlerts = Array.isArray(data.unreadTradeAlerts) ? data.unreadTradeAlerts : [];
+  const unreadTradeAlerts = rawAlerts.filter(a => a && (Number(a.tradeTime) || 0) >= todayStart);
+  if (unreadTradeAlerts.length !== rawAlerts.length) {
+    // 跨日后顺带清理过期未读告警并同步角标
+    updateActionBadgeCount(unreadTradeAlerts.length).catch(() => {});
+    withStorageLock(() => chrome.storage.local.set({ unreadTradeAlerts })).catch(() => {});
+  }
   const notificationPermission = await getNotificationPermissionLevel();
   
   return {
@@ -2600,10 +2751,9 @@ async function addJinNang(jinNangId) {
 
   if (!result.success) return result;
 
-  // 立即通知UI更新（显示新卡片）；仅在交易时段自动拉取，或由用户手动添加时允许初始化抓取一次？
-  // 遵循“周末不要刷新，非交易时间不要刷新”：调用不带 force 的入队，非交易时段不自动弹后台 Tab
+  // 立即通知UI更新并静默拉取首屏数据（纯后台 fetch 不开任何 Tab，用户主动添加理应立即可见数据）
   notifyDataUpdated();
-  addToRefreshQueue(normalizedId, { force: false });
+  addToRefreshQueue(normalizedId, { force: true });
 
   return { success: true };
 }
@@ -2615,8 +2765,8 @@ async function removeJinNang(jinNangId) {
   // 同步清理排队中的待刷新任务与告警记录
   refreshQueue.queue = refreshQueue.queue.filter(id => String(id) !== normalizedId);
   refreshQueue.forcedIds.delete(normalizedId);
+  apiWarningByJinNang.delete(normalizedId);
   quoteWarningByJinNang.delete(normalizedId);
-  rawInterceptArrival.delete(normalizedId);
 
   let remainingUnreadCount = null;
   await withStorageLock(async () => {
@@ -2700,7 +2850,11 @@ async function openStockPage(stockCode) {
     ? stockCode.toUpperCase()
     : formatFullStockCode(stockCode, stockCode);
   if (!fullCode) return;
-  await chrome.tabs.create({ url: CONFIG.XUEQIU_STOCK_URL + fullCode, active: true });
+  try {
+    await chrome.tabs.create({ url: CONFIG.XUEQIU_STOCK_URL + fullCode, active: true });
+  } catch (e) {
+    console.warn('[Tabs] 打开雪球页面失败:', fullCode, e?.message || e);
+  }
 }
 
 // ============================================

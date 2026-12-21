@@ -28,8 +28,7 @@
   transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
-.ykt-overview-pill-label,
-.ykt-overview-pill-more {
+.ykt-overview-pill-label {
   font-weight: 500;
   opacity: 0.85;
 }
@@ -178,10 +177,14 @@
 
 .ykt-kpi-pos-text {
   margin-top: 3px;
-  font-size: 10.5px;
-  font-weight: 500;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.2;
   color: #64748b;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ============================================
@@ -329,81 +332,6 @@
 
 .ykt-period-value.flat {
   color: #64748b;
-}
-
-/* 总资产卡片底部：仓位比例 + 微型进度条 */
-.ykt-kpi-pos {
-  margin-top: auto;
-  padding-top: 5px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.ykt-kpi-pos-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-width: 0;
-}
-
-.ykt-kpi-pos-text {
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 1.2;
-  color: #475569;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.ykt-kpi-pos-bar {
-  height: 3.5px;
-  width: 100%;
-  background: #e2e8f0;
-  border-radius: 9999px;
-  overflow: hidden;
-}
-
-.ykt-kpi-pos-fill {
-  height: 100%;
-  border-radius: 9999px;
-  background: linear-gradient(90deg, var(--theme-primary-light, #60a5fa), var(--theme-primary, #1a73e8));
-  transition: width 0.28s ease;
-}
-
-/* 窄宽度（320px 侧栏）与宽尺寸（410px+ 侧栏）精细字号微调 */
-@container (max-width: 285px) {
-  .ykt-summary-hero-grid {
-    gap: 5px;
-  }
-
-  .ykt-kpi-card {
-    padding: 7px 6px 6px;
-  }
-
-  .ykt-kpi-label {
-    font-size: 10.5px;
-  }
-
-  .ykt-kpi-value {
-    font-size: 14px;
-  }
-
-  .ykt-kpi-card.is-asset .ykt-kpi-value {
-    font-size: 12.5px;
-  }
-}
-
-@container (min-width: 375px) {
-  .ykt-kpi-value {
-    font-size: 17px;
-  }
-
-  .ykt-kpi-card.is-asset .ykt-kpi-value {
-    font-size: 15.5px;
-  }
 }
 
 /* ============================================

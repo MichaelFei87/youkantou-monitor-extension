@@ -5,72 +5,11 @@
 (function (global) {
   const YKT_UI = (global.YKT_UI = global.YKT_UI || {});
 
-  function fallbackEscapeHtml(val) {
-    if (val === null || val === undefined) return '';
-    return String(val)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
-  }
-
-  function fallbackFormatMoney(amount) {
-    if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) return '--';
-    if (amount >= 100000000) return (amount / 100000000).toFixed(2) + '亿';
-    if (amount >= 10000) return (amount / 10000).toFixed(2) + '万';
-    return amount.toFixed(2);
-  }
-
-  function fallbackParseSignedPercent(val, fallback = '--') {
-    if (val === null || val === undefined) {
-      return { valid: false, num: NaN, state: 'flat', className: 'flat', display: fallback };
-    }
-    const raw = String(val).trim();
-    if (!raw || raw === '--' || raw.includes('*')) {
-      return { valid: false, num: NaN, state: 'flat', className: 'flat', display: raw || fallback };
-    }
-    const cleaned = raw.replace('%', '').replace(/^\+/, '').trim();
-    const num = Number(cleaned);
-    if (!Number.isFinite(num)) {
-      return { valid: false, num: NaN, state: 'flat', className: 'flat', display: raw };
-    }
-    if (Math.abs(num) < 1e-9) {
-      const zeroText = raw.includes('.') ? raw.replace(/^[+-]/, '') : '0.00%';
-      return {
-        valid: true,
-        num: 0,
-        state: 'flat',
-        className: 'flat',
-        display: zeroText.endsWith('%') ? zeroText : zeroText + '%',
-      };
-    }
-    if (num > 0) {
-      const normalized = raw.startsWith('+') ? raw : '+' + raw;
-      return {
-        valid: true,
-        num,
-        state: 'profit',
-        className: 'positive',
-        display: normalized.endsWith('%') ? normalized : normalized + '%',
-      };
-    }
-    return {
-      valid: true,
-      num,
-      state: 'loss',
-      className: 'negative',
-      display: raw.endsWith('%') ? raw : raw + '%',
-    };
-  }
-
   function getUtils() {
-    const u = global.YKT_UI && global.YKT_UI.utils;
-    return {
-      escapeHtml: (u && u.escapeHtml) || fallbackEscapeHtml,
-      formatMoney: (u && u.formatMoney) || fallbackFormatMoney,
-      parseSignedPercent: (u && u.parseSignedPercent) || fallbackParseSignedPercent,
-    };
+    if (!YKT_UI.utils) {
+      throw new Error('[YKT_UI.summaryPanel] Missing window.YKT_UI.utils');
+    }
+    return YKT_UI.utils;
   }
 
   function parsePositivePercentMetric(val, { allowNegativeMagnitude = false } = {}) {
@@ -299,13 +238,7 @@
     );
   }
 
-  // 默认不在卡片正文中常驻渲染大块账户概览（已收敛至卡片头部悬停浮层）
-  function renderSummarySection() {
-    return '';
-  }
-
   YKT_UI.summaryPanel = {
-    renderSummarySection,
     renderOverviewHeaderTrigger,
     renderOverviewPopoverInner,
   };

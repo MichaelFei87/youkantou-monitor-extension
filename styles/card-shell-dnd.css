@@ -12,11 +12,6 @@
   to { opacity: 1; transform: scale(1); }
 }
 
-@keyframes yktRadarPulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.45; transform: scale(0.82); }
-}
-
 @keyframes yktKbFlash {
   0% { box-shadow: 0 0 0 3px var(--theme-btn-hover, rgba(26, 115, 232, 0.28)); }
   100% { box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04); }
@@ -177,13 +172,13 @@
   transform: translate(1px, -1px);
 }
 
-/* 第二行：概览胶囊 + 调仓胶囊 + 右对齐总仓位 */
+/* 第二行：概览胶囊 + 调仓胶囊 + 右对齐总仓位（收紧左侧留白防止窄侧栏折成三行） */
 .ykt-card-header-meta {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 4px 5px;
-  padding-left: 22px;
+  padding-left: 4px;
   min-width: 0;
   font-variant-numeric: tabular-nums;
 }

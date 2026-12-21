@@ -219,7 +219,8 @@
         const pct = Math.min(100, Math.max(0, sum));
         return { pct, display: `${pct.toFixed(1)}%`, activeCount: active.length };
       }
-      if (positions.length > 0 || (summary && Number(summary.totalAsset) > 0)) {
+      // RepoList 已返回清仓记录且无在持标的，确定为空仓
+      if (positions.length > 0) {
         return { pct: 0, display: '0.0%', activeCount: 0 };
       }
     }
@@ -235,15 +236,19 @@
       }
     }
 
+    if (summary && Number(summary.totalAsset) > 0) {
+      return { pct: 0, display: '0.0%', activeCount: 0 };
+    }
+
     return { pct: 0, display: '--', activeCount: 0 };
   }
 
   // 移除与 A股亏损绿、刷新警告橙撞色的主题，保留克制专业的冷色/中性金融主题
   const THEME_OPTIONS = [
-    { id: 'slate', label: '石墨灰', color: '#334155', tabGroupColor: 'grey' },
-    { id: 'blue', label: '深海蓝', color: '#1a73e8', tabGroupColor: 'blue' },
-    { id: 'teal', label: '青黛蓝', color: '#0891b2', tabGroupColor: 'cyan' },
-    { id: 'purple', label: '极光紫', color: '#6d28d9', tabGroupColor: 'purple' },
+    { id: 'slate', label: '石墨灰', color: '#334155' },
+    { id: 'blue', label: '深海蓝', color: '#1a73e8' },
+    { id: 'teal', label: '青黛蓝', color: '#0891b2' },
+    { id: 'purple', label: '极光紫', color: '#6d28d9' },
   ];
 
   YKT_UI.utils = {

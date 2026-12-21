@@ -55,13 +55,14 @@
     if (position.isClearedToday === true) return true;
 
     const utils = getUtils();
+    const jnKey = String(jinNangId ?? '');
     const todayStart = utils.getBeijingTodayStart(appState?.nowMs);
 
     if (typeof position.closedAt === 'number' && position.closedAt > 0) {
       return position.closedAt >= todayStart;
     }
 
-    const matchedTodayClose = findTodayCloseTradeFromState(position, jinNangId, appState);
+    const matchedTodayClose = findTodayCloseTradeFromState(position, jnKey, appState);
     if (matchedTodayClose) return true;
 
     const fetchedAt = Number(appState?.fetchedAtMap?.[jnKey]) || 0;

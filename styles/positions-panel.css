@@ -379,6 +379,38 @@
   transform: translateX(-50%) translateY(0);
 }
 
+/* 双列网格防左右边缘裁切：左列左对齐、右列右对齐，窄屏单列时保持居中 */
+@media (min-width: 289px) {
+  .ykt-positions-grid .ykt-position-card:nth-child(odd) .pos-hover-price-tip {
+    left: 0;
+    right: auto;
+    transform: translateY(3px);
+  }
+  .ykt-positions-grid .ykt-position-card:nth-child(odd) .pos-hover-price-tip::after {
+    left: 28px;
+    transform: none;
+  }
+  .ykt-positions-grid .ykt-position-card:nth-child(odd):hover .pos-hover-price-tip,
+  .ykt-positions-grid .ykt-position-card:nth-child(odd):focus-within .pos-hover-price-tip {
+    transform: translateY(0);
+  }
+
+  .ykt-positions-grid .ykt-position-card:nth-child(even) .pos-hover-price-tip {
+    left: auto;
+    right: 0;
+    transform: translateY(3px);
+  }
+  .ykt-positions-grid .ykt-position-card:nth-child(even) .pos-hover-price-tip::after {
+    left: auto;
+    right: 28px;
+    transform: none;
+  }
+  .ykt-positions-grid .ykt-position-card:nth-child(even):hover .pos-hover-price-tip,
+  .ykt-positions-grid .ykt-position-card:nth-child(even):focus-within .pos-hover-price-tip {
+    transform: translateY(0);
+  }
+}
+
 .price-tip-item {
   display: inline-flex;
   align-items: baseline;
