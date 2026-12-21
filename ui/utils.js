@@ -243,6 +243,35 @@
     return { pct: 0, display: '--', activeCount: 0 };
   }
 
+  /**
+   * 仓位热力图分档映射（避开 A 股红绿涨跌色）：
+   * 0% 空仓(灰) | <30% 轻仓(冰青) | 30%-50% 中轻仓(钴蓝) | 50%-80% 中高仓(琥珀) | 80%-99% 重仓(炽橙) | >=99% 满仓(绛紫)
+   */
+  function getPositionHeatTier(pct) {
+    const raw = Number(pct);
+    if (!Number.isFinite(raw) || raw <= 0) {
+      return { key: 'empty', pct: 0, roundedPct: 0, label: '空仓' };
+    }
+    const clamped = Math.min(100, Math.max(0, raw));
+    const roundedPct = Math.round(clamped * 10) / 10;
+    if (roundedPct <= 0) {
+      return { key: 'empty', pct: 0, roundedPct: 0, label: '空仓' };
+    }
+    if (roundedPct < 30) {
+      return { key: 'cold', pct: clamped, roundedPct, label: '轻仓 (<30%)' };
+    }
+    if (roundedPct < 50) {
+      return { key: 'cool', pct: clamped, roundedPct, label: '中轻仓 (30%-50%)' };
+    }
+    if (roundedPct < 80) {
+      return { key: 'warm', pct: clamped, roundedPct, label: '中高仓 (50%-80%)' };
+    }
+    if (roundedPct < 99) {
+      return { key: 'hot', pct: clamped, roundedPct, label: '重仓 (80%-99%)' };
+    }
+    return { key: 'full', pct: clamped, roundedPct, label: '满仓 (≥99%)' };
+  }
+
   // 移除与 A股亏损绿、刷新警告橙撞色的主题，保留克制专业的冷色/中性金融主题
   const THEME_OPTIONS = [
     { id: 'slate', label: '石墨灰', color: '#334155' },
@@ -259,6 +288,7 @@
     parseSignedPercent,
     formatScaleBasisPoints,
     resolvePortfolioPosition,
+    getPositionHeatTier,
     getBeijingTodayStart,
     getBeijingParts,
     formatShortTime,

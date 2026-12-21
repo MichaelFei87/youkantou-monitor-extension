@@ -246,6 +246,42 @@
     return `<button type="button" class="ykt-icon-btn delete-btn" data-id="${safeId}" title="移除监控" aria-label="移除监控">${DELETE_ICON_SVG}</button>`;
   }
 
+  function renderHeaderPositionStat(posInfo, positions) {
+    const u = getUtils();
+    const hasExplicitEmpty =
+      posInfo.activeCount === 0 &&
+      ((Array.isArray(positions) && positions.length > 0) || posInfo.display === '0.0%');
+
+    if (posInfo.activeCount <= 0 && !hasExplicitEmpty && posInfo.display === '--') {
+      return '';
+    }
+
+    const tier = typeof u.getPositionHeatTier === 'function'
+      ? u.getPositionHeatTier(posInfo.pct)
+      : { key: 'empty', pct: 0, roundedPct: 0, label: '空仓' };
+
+    const pctCss = `${tier.roundedPct.toFixed(1)}%`;
+    const isZero = tier.key === 'empty';
+    const pctText = isZero ? '空仓' : posInfo.display;
+    const countHtml = posInfo.activeCount > 0
+      ? `<span class="ykt-pos-count">${posInfo.activeCount}只</span>`
+      : '';
+    const tooltip = posInfo.activeCount > 0
+      ? `持仓 ${posInfo.activeCount} 只 · 总仓位 ${posInfo.display}（${tier.label}）`
+      : (isZero ? '当前空仓 (0.0%)' : `总仓位 ${posInfo.display}（${tier.label}）`);
+
+    return (
+      `<span class="ykt-header-pos-stat is-heat-${escapeHtml(tier.key)}" title="${escapeHtml(tooltip)}">` +
+        countHtml +
+        `<span class="ykt-pos-slider" style="--pos-pct: ${escapeHtml(pctCss)}" role="meter" aria-label="总仓位" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${tier.roundedPct}">` +
+          '<span class="ykt-pos-slider-track"><span class="ykt-pos-slider-fill"></span></span>' +
+          '<span class="ykt-pos-slider-thumb"></span>' +
+        '</span>' +
+        `<span class="ykt-pos-pct">${escapeHtml(pctText)}</span>` +
+      '</span>'
+    );
+  }
+
   function renderHeaderMetaInner(summary, positions, todayTrades, recentTrades) {
     const parts = [];
     const u = getUtils();
@@ -267,17 +303,9 @@
       parts.push(YKT_UI.tradesPanel.renderTradesHeaderTrigger(todayTrades, recentTrades));
     }
 
-    let posStatText = '';
-    if (posInfo.activeCount > 0) {
-      posStatText = `${posInfo.activeCount}只 · 总仓位 ${posInfo.display}`;
-    } else if ((Array.isArray(positions) && positions.length > 0) || posInfo.display === '0.0%') {
-      posStatText = '空仓';
-    } else if (posInfo.display !== '--') {
-      posStatText = `总仓位 ${posInfo.display}`;
-    }
-
-    if (posStatText) {
-      parts.push(`<span class="ykt-header-pos-stat">${escapeHtml(posStatText)}</span>`);
+    const posStatHtml = renderHeaderPositionStat(posInfo, positions);
+    if (posStatHtml) {
+      parts.push(posStatHtml);
     }
 
     return parts.join('');

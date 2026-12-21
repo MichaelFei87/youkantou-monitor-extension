@@ -142,6 +142,11 @@
     const formattedAsset = formatMoney(s.totalAsset);
     const assetDisplay = formattedAsset === '--' ? '--' : `¥${formattedAsset}`;
     const posInfo = resolvePositionInfo(s, ctx, hasSummary);
+    const u = getUtils();
+    const posTier = typeof u.getPositionHeatTier === 'function'
+      ? u.getPositionHeatTier(posInfo.pct)
+      : { key: 'empty', pct: 0, roundedPct: 0, label: '空仓' };
+    const posPctCss = `${posTier.roundedPct.toFixed(1)}%`;
     const introText = typeof s.intro === 'string' ? s.intro.trim() : '';
 
     const validTags = Array.isArray(s.tags)
@@ -193,7 +198,16 @@
             <span class="ykt-kpi-label">总资产</span>
           </div>
           <div class="ykt-kpi-value is-money">${escapeHtml(assetDisplay)}</div>
-          <div class="ykt-kpi-pos-text">总仓位 ${escapeHtml(posInfo.display)}</div>
+          <div class="ykt-kpi-pos is-heat-${escapeHtml(posTier.key)}" title="总仓位 ${escapeHtml(posInfo.display)}（${escapeHtml(posTier.label)}）">
+            <div class="ykt-kpi-pos-row">
+              <span class="ykt-kpi-pos-label">仓位</span>
+              <span class="ykt-kpi-pos-val">${escapeHtml(posInfo.display)}</span>
+            </div>
+            <span class="ykt-pos-slider is-compact" style="--pos-pct: ${escapeHtml(posPctCss)}" aria-hidden="true">
+              <span class="ykt-pos-slider-track"><span class="ykt-pos-slider-fill"></span></span>
+              <span class="ykt-pos-slider-thumb"></span>
+            </span>
+          </div>
         </div>
       </div>
       <div class="ykt-summary-periods">

@@ -175,16 +175,34 @@
   max-width: 84px;
 }
 
-.ykt-kpi-pos-text {
-  margin-top: 3px;
+.ykt-kpi-pos {
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ykt-kpi-pos-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ykt-kpi-pos-label {
   font-size: 10px;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.2;
   color: #64748b;
-  font-variant-numeric: tabular-nums;
+}
+
+.ykt-kpi-pos-val {
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--ykt-heat-text, #64748b);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 /* ============================================
